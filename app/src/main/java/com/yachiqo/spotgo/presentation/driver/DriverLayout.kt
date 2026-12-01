@@ -3,6 +3,7 @@ package com.yachiqo.spotgo.presentation.driver
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -57,19 +58,28 @@ fun DriverLayout(
     var zoneId by rememberSaveable { mutableStateOf("") }
     var reservationId by rememberSaveable { mutableStateOf("") }
     var documentId by rememberSaveable { mutableStateOf("") }
+    var vehiclesParent by rememberSaveable { mutableStateOf(DriverFlow.MAIN) }
+    var balanceParent by rememberSaveable { mutableStateOf(DriverFlow.MAIN) }
+    var receiptParent by rememberSaveable { mutableStateOf(DriverFlow.RECEIPTS) }
+    val activity = LocalActivity.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val unavailableMessage = stringResource(R.string.driver_action_unavailable)
     val unavailableAction: () -> Unit = { scope.launch { snackbar.showSnackbar(unavailableMessage) }; Unit }
     val notice: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) }; Unit }
-    BackHandler(enabled = flow != DriverFlow.MAIN) {
-        flow = when (flow) {
-            DriverFlow.CONFIRMED -> DriverFlow.ZONE_DETAILS
-            DriverFlow.VEHICLE_ADD -> DriverFlow.VEHICLES
-            DriverFlow.VEHICLES -> DriverFlow.MAIN
-            DriverFlow.RESERVATION_EDIT -> DriverFlow.RESERVATION_DETAILS
-            DriverFlow.RECEIPT_DETAIL -> DriverFlow.RECEIPTS
-            else -> DriverFlow.MAIN
+    BackHandler(enabled = flow != DriverFlow.MAIN || destination != DriverDestination.EXPLORE || activity != null) {
+        when (flow) {
+            DriverFlow.MAIN -> {
+                if (destination != DriverDestination.EXPLORE) destination = DriverDestination.EXPLORE
+                else activity?.moveTaskToBack(true)
+            }
+            DriverFlow.CONFIRMED -> flow = DriverFlow.ZONE_DETAILS
+            DriverFlow.VEHICLE_ADD -> flow = DriverFlow.VEHICLES
+            DriverFlow.VEHICLES -> flow = vehiclesParent
+            DriverFlow.PAYMENT_BALANCE -> flow = balanceParent
+            DriverFlow.RESERVATION_EDIT -> flow = DriverFlow.RESERVATION_DETAILS
+            DriverFlow.RECEIPT_DETAIL -> flow = receiptParent
+            else -> flow = DriverFlow.MAIN
         }
     }
 
@@ -111,8 +121,8 @@ fun DriverLayout(
                         flow = DriverFlow.RESERVATION_DETAILS
                     } else flow = DriverFlow.CONFIRMED
                 },
-                onMyVehicles = { flow = DriverFlow.VEHICLES },
-                onOpenBalance = { flow = DriverFlow.PAYMENT_BALANCE },
+                onMyVehicles = { vehiclesParent = DriverFlow.ZONE_DETAILS; flow = DriverFlow.VEHICLES },
+                onOpenBalance = { balanceParent = DriverFlow.ZONE_DETAILS; flow = DriverFlow.PAYMENT_BALANCE },
                 onOpenPayments = { destination = DriverDestination.PAYMENTS; flow = DriverFlow.MAIN },
                 onUnavailableAction = unavailableAction,
             )
@@ -122,17 +132,17 @@ fun DriverLayout(
                 onUnavailableAction = unavailableAction,
             )
             else if (flow == DriverFlow.PAYMENT_BALANCE) OutstandingBalanceScreen(
-                onBack = { flow = DriverFlow.MAIN },
-                onPaid = { flow = DriverFlow.MAIN },
+                onBack = { flow = balanceParent },
+                onPaid = { flow = balanceParent },
                 onNotice = notice,
             )
             else if (flow == DriverFlow.RECEIPTS) ReceiptsScreen(
                 onBack = { flow = DriverFlow.MAIN },
-                onOpenDocument = { documentId = it; flow = DriverFlow.RECEIPT_DETAIL },
+                onOpenDocument = { documentId = it; receiptParent = DriverFlow.RECEIPTS; flow = DriverFlow.RECEIPT_DETAIL },
             )
             else if (flow == DriverFlow.RECEIPT_DETAIL) ReceiptDetailScreen(
                 documentId = documentId,
-                onBack = { flow = DriverFlow.RECEIPTS },
+                onBack = { flow = receiptParent },
                 onNotice = notice,
             )
             else if (flow == DriverFlow.PLANS) PlansScreen(
@@ -145,7 +155,7 @@ fun DriverLayout(
                 onPasswordChanged = onBackToLogin,
             )
             else if (flow == DriverFlow.VEHICLES) MyVehiclesScreen(
-                onBack = { flow = DriverFlow.MAIN },
+                onBack = { flow = vehiclesParent },
                 onAddVehicle = { flow = DriverFlow.VEHICLE_ADD },
             )
             else if (flow == DriverFlow.VEHICLE_ADD) AddVehicleScreen(
@@ -176,14 +186,14 @@ fun DriverLayout(
                     onOpenReservation = { reservationId = it; flow = DriverFlow.RESERVATION_DETAILS },
                 )
                 DriverDestination.PAYMENTS -> PaymentsScreen(
-                    onOpenBalance = { flow = DriverFlow.PAYMENT_BALANCE },
+                    onOpenBalance = { balanceParent = DriverFlow.MAIN; flow = DriverFlow.PAYMENT_BALANCE },
                     onOpenReceipts = { flow = DriverFlow.RECEIPTS },
-                    onOpenDocument = { documentId = it; flow = DriverFlow.RECEIPT_DETAIL },
+                    onOpenDocument = { documentId = it; receiptParent = DriverFlow.MAIN; flow = DriverFlow.RECEIPT_DETAIL },
                     onNotice = notice,
                 )
                 DriverDestination.PROFILE -> ProfileScreen(
                     onSignOut = onBackToLogin,
-                    onMyVehicles = { flow = DriverFlow.VEHICLES },
+                    onMyVehicles = { vehiclesParent = DriverFlow.MAIN; flow = DriverFlow.VEHICLES },
                     onPlans = { flow = DriverFlow.PLANS },
                     onPersonalInformation = { flow = DriverFlow.PERSONAL_INFORMATION },
                     onUnavailableAction = unavailableAction,

@@ -95,7 +95,9 @@ fun SpotGoApp() {
     }
 
     BackHandler(
-        enabled = destination != AppDestination.LOGIN && destination != AppDestination.RESTORING,
+        enabled = destination == AppDestination.REGISTER ||
+            destination == AppDestination.FORGOT_PASSWORD ||
+            destination == AppDestination.COMPLETE_PROFILE,
         onBack = backToLogin,
     )
 

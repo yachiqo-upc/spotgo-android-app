@@ -83,6 +83,7 @@ internal fun MapLibreMapView(
     modifier: Modifier = Modifier,
     followLocation: Boolean = false,
     showCameraControls: Boolean = false,
+    onUserPosition: (LatLng?) -> Unit = {},
     controls: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -111,6 +112,9 @@ internal fun MapLibreMapView(
             userPosition = if (hasLocationPermission) currentMapLocation(context) else null
             locationResolved = true
         }
+    }
+    LaunchedEffect(locationResolved, userPosition) {
+        if (locationResolved) onUserPosition(userPosition)
     }
 
     if (!locationResolved) {
@@ -188,7 +192,13 @@ internal fun MapLibreMapView(
         LaunchedEffect(map, styleReady, hasLocationPermission) {
             val readyMap = map?.takeIf { styleReady } ?: return@LaunchedEffect
             val style = readyMap.style ?: return@LaunchedEffect
-            if (!hasLocationPermission) return@LaunchedEffect
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return@LaunchedEffect
+            }
             runCatching {
                 readyMap.locationComponent.apply {
                     activateLocationComponent(

@@ -40,6 +40,7 @@
     <string name="state_invalid_form_title">Check your information</string>
     <string name="state_invalid_form_message">Complete the required fields. Use a valid email and phone number, and a password with at least 8 characters, an uppercase letter, a lowercase letter, a number, and a symbol.</string>
     <string name="state_invalid_form_tag">Invalid form</string>
+    <string name="complete_profile_invalid_form_message">Enter your first and last names and a valid phone number, for example 900000002.</string>
     <string name="state_duplicate_email_title">Email already registered</string>
     <string name="state_duplicate_email_message">An account already uses this email address. Sign in or use a different email.</string>
     <string name="state_duplicate_email_tag">Duplicate email</string>

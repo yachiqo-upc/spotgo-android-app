@@ -308,6 +308,34 @@ class RemoteRepositoryHttpTest {
     }
 
     @Test
+    fun firstGoogleSignInCompletesTheDriverProfileWithALocalPhoneNumber() {
+        server.handler = { request ->
+            when (request.path) {
+                "/api/v1/authentication/google" -> StubResponse(
+                    200,
+                    """{"role":"DRIVER","accountId":"account-google","email":"ada@example.com","sessionId":"session-google","accessToken":"google-access","refreshToken":"google-refresh"}""",
+                )
+                "/api/v1/profiles" -> StubResponse(
+                    201,
+                    """{"id":"profile-google","firstName":"Ada","lastName":"Lovelace","phone":"900000002"}""",
+                )
+                else -> StubResponse(404, "{}")
+            }
+        }
+
+        val signIn = AuthRepository.sign_in_with_google(keep_signed_in = true, id_token = "google-id-token")
+        assertEquals(AuthError.PROFILE_REQUIRED, (signIn as com.yachiqo.spotgo.data.repository.AuthResult.Failure).error)
+
+        val result = AuthRepository.complete_backend_profile("Ada", "Lovelace", " 900000002 ")
+        assertTrue(result is com.yachiqo.spotgo.data.repository.AuthResult.Success)
+        val profileRequest = server.requests.last()
+        assertEquals("POST", profileRequest.method)
+        assertEquals("/api/v1/profiles", profileRequest.path)
+        assertEquals("Bearer google-access", profileRequest.authorization)
+        assertTrue(profileRequest.body.contains("\"phone\":\"900000002\""))
+    }
+
+    @Test
     fun googleSignInReportsBackendNotConfiguredOn503() {
         server.handler = { StubResponse(503, "{}") }
 

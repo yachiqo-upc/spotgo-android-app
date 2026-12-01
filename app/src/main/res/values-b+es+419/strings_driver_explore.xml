@@ -17,6 +17,7 @@
     <string name="explore_favorite_update_error">No se pudo actualizar este favorito de SpotGo.</string>
     <string name="explore_map_snippet">Desde %1$s / h · %2$d zonas</string>
     <string name="explore_map_updated">Actualizado · %1$s</string>
+    <string name="explore_offline">Estás sin conexión. Los datos de estacionamiento se actualizarán al reconectarte.</string>
     <string name="explore_backend_error">No se pudieron cargar los estacionamientos o tus favoritos. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="explore_map_locating">Buscando tu ubicación…</string>
     <string name="explore_map_location_unavailable">No se pudo obtener tu ubicación. Mostrando Lima.</string>

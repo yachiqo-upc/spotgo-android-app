@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -70,6 +71,7 @@ fun ReceiptDetailScreen(
     var failed by remember(documentId) { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(documentId) {
@@ -115,7 +117,7 @@ fun ReceiptDetailScreen(
     val paymentMethodLabel = stringResource(R.string.document_payment_method)
     val noPaymentMethodLabel = stringResource(R.string.document_no_payment_method)
     val totalPaidLabel = stringResource(R.string.document_total_paid)
-    val localizedPaymentStatus = detail?.let { context.getString(paymentStatusResource(it.payment.status)) }.orEmpty()
+    val localizedPaymentStatus = detail?.let { resources.getString(paymentStatusResource(it.payment.status)) }.orEmpty()
     val rows = if (detail == null) emptyList() else buildList {
         add(ReceiptLine(paymentLabel, detail.payment.paymentId, localizedPaymentStatus))
         when {
@@ -127,7 +129,7 @@ fun ReceiptDetailScreen(
                 spot?.let { add(ReceiptLine(spotLabel, it.code, "")) }
             }
             subscription != null -> add(ReceiptLine(subscriptionLabel,
-                subscription.planCode, context.getString(paymentStatusResource(subscription.status))))
+                subscription.planCode, resources.getString(paymentStatusResource(subscription.status))))
             charge != null -> add(ReceiptLine(chargeLabel, charge.reason, charge.chargeId))
             else -> add(ReceiptLine(operationLabel, detail.payment.operationType,
                 detail.payment.resultReference.orEmpty()))
@@ -139,7 +141,7 @@ fun ReceiptDetailScreen(
     val documentTypeLabel = if (detail?.document?.documentType == "ELECTRONIC_INVOICE")
         stringResource(R.string.receipts_filter_invoices) else stringResource(R.string.receipts_filter_receipts)
     val title = detail?.let { "$documentTypeLabel ${it.document.reference}" }.orEmpty()
-    val subtitle = detail?.let { "${isoDateLabel(it.document.issuedAt)} · ${context.getString(documentStatusResource(it.document.status))}" }.orEmpty()
+    val subtitle = detail?.let { "${isoDateLabel(it.document.issuedAt)} · ${resources.getString(documentStatusResource(it.document.status))}" }.orEmpty()
     val noDocumentEmail = stringResource(R.string.document_email_unavailable)
     val emailed = stringResource(R.string.document_reservation_emailed)
     val emailFailed = stringResource(R.string.document_email_failed)
@@ -167,7 +169,7 @@ fun ReceiptDetailScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold, fontSize = 22.sp))
-                        StatusBadge(context.getString(documentStatusResource(detail.document.status)), positive = detail.document.status == "ISSUED")
+                        StatusBadge(resources.getString(documentStatusResource(detail.document.status)), positive = detail.document.status == "ISSUED")
                     }
                     Text(subtitle, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)

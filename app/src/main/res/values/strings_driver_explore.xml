@@ -16,6 +16,7 @@
     <string name="explore_favorite_update_error">Could not update this SpotGo favorite.</string>
     <string name="explore_map_snippet">From %1$s / hr · %2$d zones</string>
     <string name="explore_map_updated">Updated · %1$s</string>
+    <string name="explore_offline">You are offline. Parking information will refresh when you reconnect.</string>
     <string name="explore_backend_error">Could not load parking facilities or saved favorites. Check your connection and try again.</string>
     <string name="explore_map_locating">Finding your location…</string>
     <string name="explore_map_location_unavailable">Current location unavailable. Showing Lima.</string>

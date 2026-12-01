@@ -54,7 +54,8 @@ class SpotGoNavigationTest {
         compose.onNodeWithText("My reservations").assertIsDisplayed()
         compose.onNode(hasText("Reservations") and isSelectable()).assertIsSelected()
         pressBack()
-        compose.onNodeWithText("Welcome back").assertIsDisplayed()
+        compose.onNodeWithText("Find parking nearby").assertIsDisplayed()
+        compose.onNode(hasText("Explore") and isSelectable()).assertIsSelected()
     }
 
     @Test
@@ -107,10 +108,8 @@ class SpotGoNavigationTest {
         compose.onNodeWithText("Zone details").assertIsDisplayed()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithText("Zone details").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back to Explore").performClick()
-        compose.onNodeWithText("Find parking nearby").assertIsDisplayed()
         pressBack()
-        compose.onNodeWithText("Welcome back").assertIsDisplayed()
+        compose.onNodeWithText("Find parking nearby").assertIsDisplayed()
     }
 
     @Test
