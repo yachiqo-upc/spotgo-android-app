@@ -928,15 +928,15 @@ object AuthRepository {
 
     /** Creates the required personal profile after a first-time Google login. */
     fun complete_backend_profile(firstName: String, lastName: String, phone: String): AuthResult {
-        if (firstName.isBlank() || lastName.isBlank() ||
-            !phone.trim().matches(Regex("""^\\+?[0-9][0-9\\s]{6,18}$"""))) {
+        val cleanPhone = phone.trim()
+        if (firstName.isBlank() || lastName.isBlank() || !PHONE_FORMAT.matches(cleanPhone)) {
             return AuthResult.Failure(AuthError.INVALID_FORM)
         }
         val auth = pending_backend_user ?: return AuthResult.Failure(AuthError.API_ERROR)
         val body = JSONObject()
             .put("firstName", firstName.trim())
             .put("lastName", lastName.trim())
-            .put("phone", phone.trim())
+            .put("phone", cleanPhone)
             .toString()
         return when (val result = SpotGoApi.post("/api/v1/profiles", body)) {
             is ApiResult.Success -> if (result.status in 200..299) {
@@ -1013,11 +1013,13 @@ object AuthRepository {
             return false
         }
         if (!EMAIL_FORMAT.matches(email)) return false
-        if (!phone.matches(Regex("""^\+?[0-9][0-9\s]{6,18}$"""))) return false
+        if (!PHONE_FORMAT.matches(phone)) return false
         if (!isPasswordValid(password)) return false
         if (!accepted_terms) return false
         return true
     }
+
+    private val PHONE_FORMAT = Regex("""^\+?[0-9][0-9\s]{6,18}$""")
 
     /** Matches the backend password policy for sign-up and password reset. */
     fun isPasswordValid(password: String): Boolean = PASSWORD_POLICY.matches(password)

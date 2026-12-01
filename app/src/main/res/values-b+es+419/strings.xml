@@ -39,6 +39,7 @@
     <string name="state_invalid_login_tag">Inicio de sesión no válido</string>
     <string name="state_invalid_form_title">Revisa tu información</string>
     <string name="state_invalid_form_message">Completa los campos obligatorios. Usa un correo electrónico y un teléfono válidos, y una contraseña de al menos 8 caracteres con una letra mayúscula, una minúscula, un número y un símbolo.</string>
+    <string name="complete_profile_invalid_form_message">Ingresa tu nombre, apellido y un número de teléfono válido, por ejemplo 900000002.</string>
     <string name="state_invalid_form_tag">Formulario no válido</string>
     <string name="state_duplicate_email_title">Correo electrónico ya registrado</string>
     <string name="state_duplicate_email_message">Ya existe una cuenta con este correo electrónico. Inicia sesión o usa otro correo.</string>

@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -180,6 +181,7 @@ fun ReservationDetailsScreen(
         return
     }
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     val reservation = remember(reservationId, revision) { ParkingRepository.reservation_by_id(reservationId) }
@@ -301,7 +303,7 @@ fun ReservationDetailsScreen(
                 DriverPrimaryButton(stringResource(R.string.details_open_navigation), onClick = {
                     // US26 — external navigation: parking coordinates first, address as fallback.
                     context.openParkingNavigation(zone) {
-                        onNotice(context.getString(R.string.notice_navigation_unavailable))
+                        onNotice(resources.getString(R.string.notice_navigation_unavailable))
                     }
                 })
             }
@@ -321,7 +323,7 @@ fun ReservationDetailsScreen(
                 ParkingRepository.cancel_reservation(reservation.reservation_id)
                 revision++
                 sheet = null
-                onNotice(context.getString(R.string.notice_reservation_cancelled))
+                onNotice(resources.getString(R.string.notice_reservation_cancelled))
                 onBack()
             },
             onKeep = { sheet = null },
@@ -378,7 +380,7 @@ fun ReservationDetailsScreen(
                         extending = false
                         revision++
                         sheet = null
-                        onNotice(context.getString(R.string.notice_reservation_extended))
+                        onNotice(resources.getString(R.string.notice_reservation_extended))
                     }
                 },
                 onBack = { sheet = DetailSheet.EXTEND },
@@ -545,6 +547,7 @@ private fun RemoteReservationDetailsScreen(
     var linkedSegments by remember(reservationId) { mutableStateOf(emptyList<Reservation>()) }
     var receiptBytes by remember { mutableStateOf<ByteArray?>(null) }
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val cancelSuccess = stringResource(R.string.remote_reservation_cancelled)
     val cancelFailure = stringResource(R.string.remote_reservation_action_error)
@@ -817,11 +820,11 @@ private fun RemoteReservationDetailsScreen(
                                         ?: (resolvedResult as? RemotePaymentResult.Success)?.status
                                     onNotice(
                                         when (finalPaymentStatus?.uppercase()) {
-                                            "REJECTED", "DECLINED" -> context.getString(R.string.details_payment_declined_notice)
+                                            "REJECTED", "DECLINED" -> resources.getString(R.string.details_payment_declined_notice)
                                             null -> cancelFailure
-                                            else -> context.getString(
+                                            else -> resources.getString(
                                                 R.string.details_payment_status,
-                                                context.getString(com.yachiqo.spotgo.presentation.paymentStatusResource(finalPaymentStatus)),
+                                                resources.getString(com.yachiqo.spotgo.presentation.paymentStatusResource(finalPaymentStatus)),
                                             )
                                         },
                                     )
@@ -922,12 +925,12 @@ private fun RemoteReservationDetailsScreen(
                         else -> resultStatus
                     }
                     when (paymentStatus?.uppercase()) {
-                        "REJECTED", "DECLINED" -> onNotice(context.getString(R.string.details_payment_declined_notice))
+                        "REJECTED", "DECLINED" -> onNotice(resources.getString(R.string.details_payment_declined_notice))
                         null -> onNotice(cancelFailure)
                         else -> onNotice(
-                            context.getString(
+                            resources.getString(
                                 R.string.details_payment_status,
-                                context.getString(com.yachiqo.spotgo.presentation.paymentStatusResource(paymentStatus!!)),
+                                resources.getString(com.yachiqo.spotgo.presentation.paymentStatusResource(paymentStatus!!)),
                             ),
                         )
                     }

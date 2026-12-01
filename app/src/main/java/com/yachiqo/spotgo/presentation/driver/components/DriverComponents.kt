@@ -126,7 +126,12 @@ internal fun DriverSectionTitle(title: String) {
 }
 
 @Composable
-internal fun FavoriteButton(saved: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun FavoriteButton(
+    saved: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     // Saved state completes the fill: the heart goes from outline to solid
     // and the circle behind it fills in, so the press is always visible.
     val tint = animateColorAsState(
@@ -138,7 +143,7 @@ internal fun FavoriteButton(saved: Boolean, onClick: () -> Unit, modifier: Modif
         label = "favoriteContainer",
     ).value
     Surface(modifier = modifier.size(48.dp), shape = RoundedCornerShape(24.dp), color = container) {
-        IconButton(onClick = onClick) {
+        IconButton(onClick = onClick, enabled = enabled) {
             FigmaIcon(
                 if (saved) R.drawable.ic_favorite_filled else R.drawable.ic_favorite,
                 stringResource(if (saved) R.string.driver_remove_saved_parking else R.string.driver_save_parking),

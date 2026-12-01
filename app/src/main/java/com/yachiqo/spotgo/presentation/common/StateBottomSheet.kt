@@ -27,8 +27,8 @@ import com.yachiqo.spotgo.ui.theme.SpotGoText
 /**
  * Bottom sheet used by the Figma state screens (invalid login, invalid form,
  * duplicate e-mail, session expired, reservation exceptions…): title,
- * supporting message, coloured tag, primary accent button and secondary
- * outlined button.
+ * supporting message, coloured tag, primary accent button and optional
+ * secondary outlined button.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,8 +38,8 @@ fun StateBottomSheet(
     tag: String? = null,
     primaryText: String,
     onPrimary: () -> Unit,
-    secondaryText: String,
-    onSecondary: () -> Unit,
+    secondaryText: String? = null,
+    onSecondary: (() -> Unit)? = null,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     tagColor: Color = SpotGoError,
@@ -75,16 +75,18 @@ fun StateBottomSheet(
             ) {
                 Text(primaryText, style = MaterialTheme.typography.bodyLarge)
             }
-            OutlinedButton(
-                onClick = onSecondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SpotGoText),
-            ) {
-                Text(secondaryText, style = MaterialTheme.typography.bodyLarge)
+            if (secondaryText != null && onSecondary != null) {
+                OutlinedButton(
+                    onClick = onSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SpotGoText),
+                ) {
+                    Text(secondaryText, style = MaterialTheme.typography.bodyLarge)
+                }
             }
         }
     }

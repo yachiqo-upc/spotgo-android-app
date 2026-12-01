@@ -123,7 +123,7 @@ fun CompleteProfileScreen(onCompleted: () -> Unit, onCancel: () -> Unit) {
     when (error) {
         AuthError.INVALID_FORM -> StateBottomSheet(
             title = stringResource(R.string.state_invalid_form_title),
-            message = stringResource(R.string.state_invalid_form_message),
+            message = stringResource(R.string.complete_profile_invalid_form_message),
             tag = stringResource(R.string.state_invalid_form_tag),
             primaryText = stringResource(R.string.state_action_review_form),
             onPrimary = { error = null },
