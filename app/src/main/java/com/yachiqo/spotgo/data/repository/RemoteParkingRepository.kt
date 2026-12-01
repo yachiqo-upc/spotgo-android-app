@@ -9,6 +9,8 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 
 data class ParkingFacilityListing(
     val tenantId: String,
@@ -34,42 +36,72 @@ sealed interface ParkingCatalogResult {
 
 /** Authenticated read/write operations used by the Driver Explore map. */
 object RemoteParkingRepository {
-    @Volatile private var cachedFacilities: List<ParkingFacilityListing> = emptyList()
-    @Volatile private var cachedSpots: Map<String, ParkingSpot> = emptyMap()
+    data class SpotAvailability(val spot: ParkingSpot, val bookable: Boolean, val reason: String)
+
+    internal data class CatalogSnapshot(
+        val facilities: List<ParkingFacilityListing>,
+        val loadedAt: Instant,
+        internal val spots: Map<String, ParkingSpot>,
+        internal val stamp: SpotGoApi.ReadCacheStamp,
+    )
+
+    @Volatile private var catalog: CatalogSnapshot? = null
+    private val catalogRequests = Executors.newFixedThreadPool(3) { runnable ->
+        Thread(runnable, "spotgo-catalog-read").apply { isDaemon = true }
+    }
+
+    internal fun cachedCatalog(): CatalogSnapshot? {
+        val stamp = SpotGoApi.readCacheStamp()
+        return catalog?.takeIf { it.stamp.baseUrl == stamp.baseUrl && it.stamp.session == stamp.session }
+    }
 
     fun facilityForZone(zoneId: String): ParkingFacilityListing? =
-        cachedFacilities.firstOrNull { facility -> facility.zones.any { it.zone_id == zoneId } }
+        cachedCatalog()?.facilities?.firstOrNull { facility -> facility.zones.any { it.zone_id == zoneId } }
 
     fun zoneAvailability(zoneId: String): Int? =
         facilityForZone(zoneId)?.availabilityByZone?.get(zoneId)
 
-    fun spotById(spotId: String): ParkingSpot? = cachedSpots[spotId]
+    fun spotById(spotId: String): ParkingSpot? = cachedCatalog()?.spots?.get(spotId)
 
-    fun availableSpots(zoneId: String, startAt: String, endAt: String): List<ParkingSpot>? {
+    fun spotsForZone(zoneId: String): List<ParkingSpot> =
+        cachedCatalog()?.spots?.values?.filter { it.zone_id == zoneId }.orEmpty()
+
+    fun availableSpots(zoneId: String, startAt: String, endAt: String): List<ParkingSpot>? =
+        spotAvailability(zoneId, startAt, endAt)?.filter { it.bookable }?.map { it.spot }
+
+    fun spotAvailability(zoneId: String, startAt: String, endAt: String): List<SpotAvailability>? {
         if (!SpotGoApi.is_configured()) return null
+        val snapshot = cachedCatalog()
         val path = "/api/v1/parking-spots/availability?zoneId=$zoneId" +
             "&startAt=${encode(startAt)}&endAt=${encode(endAt)}"
         val rows = getArray(path) ?: return null
         return buildList {
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
-                if (!row.optBoolean("bookable")) continue
-                cachedSpots[row.optString("spotId")]?.let(::add)
+                val spot = snapshot?.spots?.get(row.optString("spotId")) ?: continue
+                add(SpotAvailability(spot, row.optBoolean("bookable"), row.optString("reason")))
             }
         }
     }
 
-    fun loadFacilities(): ParkingCatalogResult {
+    fun loadFacilities(force: Boolean = false): ParkingCatalogResult {
+        val stamp = SpotGoApi.readCacheStamp()
+        val previous = cachedCatalog()
+        if (!force && previous != null && previous.stamp == stamp &&
+            previous.loadedAt.plusSeconds(15).isAfter(Instant.now())) {
+            return ParkingCatalogResult.Success(previous.facilities)
+        }
         if (!SpotGoApi.is_configured()) {
             return ParkingCatalogResult.Failure("The SpotGo backend is not configured.")
         }
-        val tenantArray = getArray("/api/v1/tenants")
+        val favoritesRequest = CompletableFuture.supplyAsync({ getFavorites() }, catalogRequests)
+        val tenantArray = getArray("/api/v1/tenants", cacheMetadata = !force)
             ?: return ParkingCatalogResult.Failure("Could not load parking facilities from the backend.")
-        val favoritesByTenant = getFavorites()
+        val favoritesByTenant = favoritesRequest.join()
             ?: return ParkingCatalogResult.Failure("Could not load your favorites.")
 
+        val spotsById = mutableMapOf<String, ParkingSpot>()
         val facilities = buildList {
-            val spotsById = mutableMapOf<String, ParkingSpot>()
             var catalogFailure: String? = null
             for (index in 0 until tenantArray.length()) {
                 val tenant = tenantArray.optJSONObject(index) ?: continue
@@ -94,7 +126,7 @@ object RemoteParkingRepository {
                     break
                 }
 
-                val zoneArray = getArray("/api/v1/parking-zones?tenantId=$tenantId")
+                val zoneArray = getArray("/api/v1/parking-zones?tenantId=$tenantId", cacheMetadata = !force)
                 if (zoneArray == null) {
                     catalogFailure = "Could not load parking facility zones."
                     break
@@ -109,7 +141,8 @@ object RemoteParkingRepository {
                     if (zone.optString("status") != "ACTIVE") continue
                     val zoneId = zone.optString("zoneId")
                     if (zoneId.isBlank()) continue
-                    val spotArray = getArray("/api/v1/parking-spots?zoneId=$zoneId")
+                    val availabilityRequest = CompletableFuture.supplyAsync({ loadAvailableCount(zoneId) }, catalogRequests)
+                    val spotArray = getArray("/api/v1/parking-spots?zoneId=$zoneId", cacheMetadata = !force)
                     if (spotArray == null) {
                         catalogFailure = "Could not load parking spaces."
                         break
@@ -143,7 +176,7 @@ object RemoteParkingRepository {
                             zoneAmenities += "EV"
                         }
                     }
-                    val zoneAvailable = loadAvailableCount(zoneId)
+                    val zoneAvailable = availabilityRequest.join()
                     if (zoneAvailable == null) {
                         catalogFailure = "Could not load parking availability."
                         break
@@ -189,9 +222,12 @@ object RemoteParkingRepository {
                 )
             }
             if (catalogFailure != null) return ParkingCatalogResult.Failure(catalogFailure!!)
-            cachedSpots = spotsById
         }
-        cachedFacilities = facilities
+        val current = SpotGoApi.readCacheStamp()
+        if (stamp.session != current.session || stamp.baseUrl != current.baseUrl) {
+            return ParkingCatalogResult.Failure("Parking session changed.")
+        }
+        catalog = CatalogSnapshot(facilities, Instant.now(), spotsById, stamp)
         return ParkingCatalogResult.Success(facilities)
     }
 
@@ -230,7 +266,9 @@ object RemoteParkingRepository {
         }
     }
 
-    private fun getArray(path: String): JSONArray? = when (val result = SpotGoApi.get(path)) {
+    private fun getArray(path: String, cacheMetadata: Boolean = false): JSONArray? = when (
+        val result = if (cacheMetadata) SpotGoApi.getCached(path, 120_000) else SpotGoApi.get(path)
+    ) {
         is ApiResult.Success -> if (result.status in 200..299) {
             runCatching { JSONArray(result.body) }.getOrNull()
         } else null

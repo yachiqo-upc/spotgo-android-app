@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="booking_spot_preview_hint">Colors show the selected time. Choose a spot to see its available hours.</string>
+    <string name="booking_spot_occupied">Occupied or reserved</string>
+    <string name="booking_spot_unavailable">Unavailable</string>
+    <string name="booking_confirm_spot">Confirm spot</string>
+    <string name="booking_pick_spot">Choose a spot</string>
+    <string name="booking_times_for_spot">Hours for spot %1$s</string>
+    <string name="booking_no_times">No times to show in this part of the day.</string>
+    <string name="booking_time_unknown">Availability could not be checked</string>
+    <string name="booking_night">Night</string>
+    <string name="booking_morning">Morning</string>
+    <string name="booking_afternoon">Afternoon</string>
+    <string name="booking_evening">Evening</string>
+    <string name="booking_choose_start">Choose a start time</string>
+    <string name="booking_choose_end">Choose an end time · up to 4 hours</string>
+    <string name="booking_selected_spot">Parking spot %1$s</string>
+</resources>

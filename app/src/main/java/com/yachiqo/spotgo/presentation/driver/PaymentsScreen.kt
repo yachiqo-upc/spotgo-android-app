@@ -16,13 +16,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.KeyboardType
 import com.yachiqo.spotgo.R
-import com.yachiqo.spotgo.data.repository.CardForm
-import com.yachiqo.spotgo.data.repository.CardFormError
-import com.yachiqo.spotgo.data.repository.CardFormInput
 import com.yachiqo.spotgo.data.repository.RemoteAdditionalCharge
 import com.yachiqo.spotgo.data.repository.RemoteBillingDocumentEntry
 import com.yachiqo.spotgo.data.repository.RemoteBillingRepository
@@ -36,6 +30,7 @@ import com.yachiqo.spotgo.presentation.driver.components.*
 import com.yachiqo.spotgo.presentation.paymentStatusResource
 import com.yachiqo.spotgo.ui.theme.SpotGoTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +40,7 @@ fun PaymentsScreen(
     onOpenReceipts: () -> Unit,
     onOpenDocument: (String) -> Unit,
     onNotice: (String) -> Unit,
+    onOpenAddMethod: () -> Unit,
 ) {
     var payments by remember { mutableStateOf<List<RemoteDigitalPayment>?>(null) }
     var balances by remember { mutableStateOf<List<RemoteOutstandingBalance>?>(null) }
@@ -52,49 +48,37 @@ fun PaymentsScreen(
     var methods by remember { mutableStateOf<List<RemotePaymentMethod>?>(null) }
     var documents by remember { mutableStateOf<List<RemoteBillingDocumentEntry>?>(null) }
     var loading by remember { mutableStateOf(true) }
-    var showAddMethodDialog by remember { mutableStateOf(false) }
-    // Transient card form: lives only while the dialog is open, never saved
-    // (toString is masked) and discarded on save or close.
-    var cardForm by remember { mutableStateOf(CardFormInput("", "", "", "")) }
-    var cardNumberField by remember { mutableStateOf(TextFieldValue("")) }
-    var cardExpirationField by remember { mutableStateOf(TextFieldValue("")) }
-    var cardError by remember { mutableStateOf<CardFormError?>(null) }
-    var addingMethod by remember { mutableStateOf(false) }
+    var documentsLoading by remember { mutableStateOf(true) }
     var methodPendingRemoval by remember { mutableStateOf<RemotePaymentMethod?>(null) }
     var removingMethod by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         loading = true
-        val result = withContext(Dispatchers.IO) {
-            listOf(
-                RemoteBillingRepository.loadPayments(),
-                RemoteBillingRepository.loadBalances(),
-                RemoteBillingRepository.loadCharges(),
-                (RemoteBillingRepository.loadPaymentMethods() as? RemotePaymentMethodsResult.Success)?.methods,
-                RemoteBillingRepository.loadDocuments(),
-            )
-        }
-        @Suppress("UNCHECKED_CAST")
-        payments = result[0] as? List<RemoteDigitalPayment>
-        @Suppress("UNCHECKED_CAST")
-        balances = result[1] as? List<RemoteOutstandingBalance>
-        @Suppress("UNCHECKED_CAST")
-        charges = result[2] as? List<RemoteAdditionalCharge>
-        @Suppress("UNCHECKED_CAST")
-        methods = result[3] as? List<RemotePaymentMethod>
-        @Suppress("UNCHECKED_CAST")
-        documents = result[4] as? List<RemoteBillingDocumentEntry>
+        val paymentRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadPayments() }
+        val balanceRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadBalances() }
+        val chargeRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadCharges() }
+        val methodRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadPaymentMethods() }
+        payments = paymentRequest.await()
+        balances = balanceRequest.await()
+        charges = chargeRequest.await()
+        methods = (methodRequest.await() as? RemotePaymentMethodsResult.Success)?.methods
         loading = false
+
+        val loadedPayments = payments
+        documents = if (loadedPayments == null) null else withContext(Dispatchers.IO) {
+            RemoteBillingRepository.loadDocuments(loadedPayments)
+        }
+        documentsLoading = false
     }
 
-    val pageFailed = !loading && (payments == null || balances == null || charges == null || methods == null || documents == null)
+    val pageFailed = !loading && (payments == null || balances == null || charges == null || methods == null)
     val openBalances = balances.orEmpty().filter { it.status == "OPEN" }
     val openAmount = openBalances.sumOf { it.amount.toDoubleOrNull() ?: 0.0 }
     val documentPayments = documents.orEmpty().mapTo(mutableSetOf()) { it.payment.paymentId }
     val latestPayments = payments.orEmpty().sortedByDescending { it.createdAt }.take(3)
     val noReceipt = stringResource(R.string.payments_no_receipt)
-    val methodAddedMessage = stringResource(R.string.payments_method_added)
+    val receiptLookupFailed = stringResource(R.string.payments_backend_error)
     val favoriteUpdatedMessage = stringResource(R.string.payments_favorite_updated)
     val methodSaveFailedMessage = stringResource(R.string.payments_method_save_failed)
     val methodRemovedMessage = stringResource(R.string.payments_method_removed)
@@ -202,8 +186,7 @@ fun PaymentsScreen(
                 }
                 DriverOutlineButton(
                     label = stringResource(R.string.payments_add_method),
-                    onClick = { showAddMethodDialog = true },
-                    enabled = !addingMethod,
+                    onClick = onOpenAddMethod,
                 )
                 Text(stringResource(R.string.payments_tokenization_notice),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -229,173 +212,17 @@ fun PaymentsScreen(
                                     Text("${payment.currency} ${payment.amount}", style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 },
-                                modifier = Modifier.heightIn(min = 72.dp).clickable {
-                                    if (payment.paymentId in documentPayments) onOpenDocument(payment.paymentId)
-                                    else onNotice(noReceipt)
+                                modifier = Modifier.heightIn(min = 72.dp).clickable(enabled = !documentsLoading) {
+                                    when {
+                                        payment.paymentId in documentPayments -> onOpenDocument(payment.paymentId)
+                                        documents == null -> onNotice(receiptLookupFailed)
+                                        else -> onNotice(noReceipt)
+                                    }
                                 },
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             )
                         }
                     }
-                }
-
-                if (showAddMethodDialog) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (!addingMethod) {
-                                showAddMethodDialog = false
-                                cardForm = CardFormInput("", "", "", "")
-                                cardNumberField = TextFieldValue("")
-                                cardExpirationField = TextFieldValue("")
-                                cardError = null
-                            }
-                        },
-                        title = { Text(stringResource(R.string.payments_add_method)) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                // Visible label: this is a test environment, no real card is charged.
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    shape = MaterialTheme.shapes.small,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.payments_test_mode),
-                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Text(stringResource(R.string.payments_simulated_method_help),
-                                    style = MaterialTheme.typography.bodyMedium)
-                                OutlinedTextField(
-                                    value = cardForm.holder,
-                                    onValueChange = { cardForm = cardForm.with(holder = it); cardError = null },
-                                    label = { Text(stringResource(R.string.payments_card_holder)) },
-                                    isError = cardError == CardFormError.HOLDER_REQUIRED,
-                                    supportingText = if (cardError == CardFormError.HOLDER_REQUIRED) {
-                                        { Text(stringResource(R.string.payments_card_holder_required)) }
-                                    } else null,
-                                    singleLine = true,
-                                )
-                                OutlinedTextField(
-                                    value = cardNumberField,
-                                    onValueChange = { value ->
-                                        // Raw digits only; the grouping is applied on
-                                        // screen by the VisualTransformation so the
-                                        // state rewrite never drags the cursor.
-                                        cardNumberField = CardFormFormat.capNumber(value)
-                                        cardForm = cardForm.with(number = cardNumberField.text)
-                                        cardError = null
-                                    },
-                                    visualTransformation = CardNumberVisualTransformation,
-                                    label = { Text(stringResource(R.string.payments_card_number)) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    isError = cardError == CardFormError.NUMBER_INVALID ||
-                                        cardError == CardFormError.BRAND_UNSUPPORTED,
-                                    supportingText = when (cardError) {
-                                        CardFormError.NUMBER_INVALID -> {
-                                            { Text(stringResource(R.string.payments_card_number_invalid)) }
-                                        }
-                                        CardFormError.BRAND_UNSUPPORTED -> {
-                                            { Text(stringResource(R.string.payments_card_brand_unsupported)) }
-                                        }
-                                        else -> null
-                                    },
-                                    singleLine = true,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        value = cardExpirationField,
-                                        onValueChange = { value ->
-                                            // Raw "MMYY" digits; "MM/YY" only on screen.
-                                            cardExpirationField = CardFormFormat.capExpiration(value)
-                                            cardForm = cardForm.with(expiration = cardExpirationField.text)
-                                            cardError = null
-                                        },
-                                        visualTransformation = CardExpirationVisualTransformation,
-                                        label = { Text(stringResource(R.string.payments_card_expiry)) },
-                                        placeholder = { Text(stringResource(R.string.payments_card_expiry_hint)) },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        isError = cardError == CardFormError.EXPIRY_INVALID,
-                                        supportingText = if (cardError == CardFormError.EXPIRY_INVALID) {
-                                            { Text(stringResource(R.string.payments_card_expiry_invalid)) }
-                                        } else null,
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        value = cardForm.cvv,
-                                        onValueChange = { value ->
-                                            cardForm = cardForm.with(cvv = value.filter(Char::isDigit).take(4))
-                                            cardError = null
-                                        },
-                                        label = { Text(stringResource(R.string.payments_card_cvv)) },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                        isError = cardError == CardFormError.CVV_INVALID,
-                                        supportingText = if (cardError == CardFormError.CVV_INVALID) {
-                                            { Text(stringResource(R.string.payments_card_cvv_invalid)) }
-                                        } else null,
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                enabled = !addingMethod,
-                                onClick = {
-                                    val error = CardForm.validate(cardForm)
-                                    if (error != null) {
-                                        cardError = error
-                                        return@TextButton
-                                    }
-                                    val providerTokenRef = CardForm.providerTokenRef(cardForm)
-                                    if (providerTokenRef == null) {
-                                        cardError = CardFormError.BRAND_UNSUPPORTED
-                                        return@TextButton
-                                    }
-                                    addingMethod = true
-                                    scope.launch {
-                                        val result = withContext(Dispatchers.IO) {
-                                            RemoteBillingRepository.addPaymentToken(providerTokenRef)
-                                        }
-                                        if (result is com.yachiqo.spotgo.data.repository.RemotePaymentMethodMutationResult.Success) {
-                                            val refreshed = withContext(Dispatchers.IO) {
-                                                RemoteBillingRepository.loadPaymentMethods()
-                                            }
-                                            methods = (refreshed as? RemotePaymentMethodsResult.Success)?.methods
-                                                ?: (methods.orEmpty() + result.method)
-                                            showAddMethodDialog = false
-                                            // The transient form is discarded the moment the token is saved.
-                                            cardForm = CardFormInput("", "", "", "")
-                                            cardNumberField = TextFieldValue("")
-                                            cardExpirationField = TextFieldValue("")
-                                            cardError = null
-                                            onNotice(methodAddedMessage)
-                                        } else {
-                                            onNotice(methodSaveFailedMessage)
-                                        }
-                                        addingMethod = false
-                                    }
-                                },
-                            ) {
-                                if (addingMethod) CircularProgressIndicator(Modifier.size(18.dp))
-                                else Text(stringResource(R.string.payments_add_method_confirm))
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(enabled = !addingMethod, onClick = {
-                                showAddMethodDialog = false
-                                cardForm = CardFormInput("", "", "", "")
-                                cardNumberField = TextFieldValue("")
-                                cardExpirationField = TextFieldValue("")
-                                cardError = null
-                            }) {
-                                Text(stringResource(R.string.payments_cancel))
-                            }
-                        },
-                    )
                 }
             }
         }
@@ -454,5 +281,5 @@ private fun paymentSummary(payment: RemoteDigitalPayment): String = when (paymen
 @Preview(widthDp = 412, heightDp = 915)
 @Composable
 private fun PaymentsPreview() {
-    SpotGoTheme { PaymentsScreen({}, {}, {}, {}) }
+    SpotGoTheme { PaymentsScreen({}, {}, {}, {}, {}) }
 }

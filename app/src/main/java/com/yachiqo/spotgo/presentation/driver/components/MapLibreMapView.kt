@@ -58,6 +58,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdate
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.CameraMode
@@ -82,6 +83,8 @@ internal fun MapLibreMapView(
     onSelectPoint: (String) -> Unit,
     modifier: Modifier = Modifier,
     followLocation: Boolean = false,
+    useDeviceLocation: Boolean = true,
+    fitParkingPoints: Boolean = false,
     showCameraControls: Boolean = false,
     onUserPosition: (LatLng?) -> Unit = {},
     controls: @Composable BoxScope.() -> Unit = {},
@@ -97,7 +100,7 @@ internal fun MapLibreMapView(
         permissionResolved = true
     }
     LaunchedEffect(Unit) {
-        if (!permissionResolved && !permissionRequested) {
+        if (useDeviceLocation && !permissionResolved && !permissionRequested) {
             permissionRequested = true
             locationPermission.launch(
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
@@ -105,10 +108,10 @@ internal fun MapLibreMapView(
         }
     }
 
-    var locationResolved by remember { mutableStateOf(false) }
+    var locationResolved by remember { mutableStateOf(!useDeviceLocation) }
     var userPosition by remember { mutableStateOf<LatLng?>(null) }
     LaunchedEffect(permissionResolved, hasLocationPermission) {
-        if (permissionResolved) {
+        if (useDeviceLocation && permissionResolved) {
             userPosition = if (hasLocationPermission) currentMapLocation(context) else null
             locationResolved = true
         }
@@ -117,7 +120,7 @@ internal fun MapLibreMapView(
         if (locationResolved) onUserPosition(userPosition)
     }
 
-    if (!locationResolved) {
+    if (!locationResolved && !fitParkingPoints) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.explore_map_locating))
         }
@@ -127,15 +130,19 @@ internal fun MapLibreMapView(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember { mutableStateOf(false) }
     var lastCenteredPointId by remember { mutableStateOf(selectedPointId) }
+    var fittedLocations by remember { mutableStateOf(emptySet<LatLng>()) }
+    val cameraPadding = with(LocalDensity.current) { 48.dp.roundToPx() }
 
     Box(modifier) {
         AndroidView(
             modifier = Modifier.matchParentSize(),
             factory = { mapContext ->
                 MapLibre.getInstance(mapContext)
+                val destination = points.firstOrNull { !useDeviceLocation && it.id == selectedPointId }
+                    ?.let { LatLng(it.latitude, it.longitude) }
                 val initialCamera = CameraPosition.Builder()
-                    .target(userPosition ?: LatLng(-12.0464, -77.0428))
-                    .zoom(if (userPosition != null) 15.0 else 12.0)
+                    .target(destination ?: userPosition ?: LatLng(-12.0464, -77.0428))
+                    .zoom(if (destination != null) 16.0 else if (userPosition != null) 15.0 else 12.0)
                     .build()
                 val options = MapLibreMapOptions.createFromAttributes(mapContext).camera(initialCamera)
                 MapView(mapContext, options).apply {
@@ -161,8 +168,8 @@ internal fun MapLibreMapView(
             val readyMap = map?.takeIf { styleReady } ?: return@LaunchedEffect
             val markerById = linkedMapOf<Marker, String>()
             readyMap.clear()
-            readyMap.uiSettings.setAllGesturesEnabled(hasLocationPermission)
-            if (!hasLocationPermission) return@LaunchedEffect
+            readyMap.uiSettings.setAllGesturesEnabled(!useDeviceLocation || fitParkingPoints || hasLocationPermission)
+            if (useDeviceLocation && !fitParkingPoints && !hasLocationPermission) return@LaunchedEffect
 
             points.forEach { item ->
                 val point = LatLng(item.latitude, item.longitude)
@@ -178,19 +185,32 @@ internal fun MapLibreMapView(
                 false
             }
 
-            if (selectedPointId != lastCenteredPointId) {
+            val locations = points.map { LatLng(it.latitude, it.longitude) }.toSet()
+            val fitChanged = fitParkingPoints && locations != fittedLocations
+            if (selectedPointId != lastCenteredPointId || fitChanged) {
                 lastCenteredPointId = selectedPointId
-                markerById.entries.firstOrNull { it.value == selectedPointId }?.key?.let { marker ->
+                fittedLocations = locations
+                val selected = points.firstOrNull { it.id == selectedPointId }
+                val update = when {
+                    selected != null -> CameraUpdateFactory.newLatLngZoom(LatLng(selected.latitude, selected.longitude), 16.0)
+                    fitParkingPoints && locations.size == 1 -> CameraUpdateFactory.newLatLngZoom(locations.first(), 15.0)
+                    fitParkingPoints && locations.size > 1 -> CameraUpdateFactory.newLatLngBounds(
+                        LatLngBounds.Builder().includes(locations.toList()).build(), cameraPadding,
+                    )
+                    else -> null
+                }
+                if (update != null) {
                     if (followLocation && readyMap.locationComponent.isLocationComponentActivated) {
                         readyMap.locationComponent.cameraMode = CameraMode.NONE
                     }
-                    readyMap.animateCamera(CameraUpdateFactory.newLatLngZoom(marker.position, 16.0))
+                    readyMap.moveCamera(update)
                 }
             }
         }
 
         LaunchedEffect(map, styleReady, hasLocationPermission) {
             val readyMap = map?.takeIf { styleReady } ?: return@LaunchedEffect
+            if (!useDeviceLocation) return@LaunchedEffect
             val style = readyMap.style ?: return@LaunchedEffect
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
                 PackageManager.PERMISSION_GRANTED &&
@@ -211,7 +231,7 @@ internal fun MapLibreMapView(
             }
         }
 
-        if (hasLocationPermission) {
+        if (hasLocationPermission || fitParkingPoints) {
             controls()
             val readyMap = map
             if (showCameraControls && styleReady && readyMap != null) {
@@ -228,7 +248,7 @@ internal fun MapLibreMapView(
             }
         }
 
-        if (userPosition == null && hasLocationPermission) {
+        if (useDeviceLocation && !fitParkingPoints && userPosition == null && hasLocationPermission) {
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 40.dp),
                 shape = MaterialTheme.shapes.small,
@@ -254,7 +274,7 @@ internal fun MapLibreMapView(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        if (!hasLocationPermission) {
+        if (useDeviceLocation && !fitParkingPoints && !hasLocationPermission) {
             Box(
                 modifier = Modifier.matchParentSize()
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))

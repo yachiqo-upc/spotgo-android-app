@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -27,7 +26,6 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +56,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +75,6 @@ import com.yachiqo.spotgo.ui.theme.SpotGoWarning
 import com.yachiqo.spotgo.data.remote.EncryptedPreferences
 
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -96,13 +93,12 @@ fun LoginScreen(
     val credentialStore = remember(context) {
         EncryptedPreferences(context.applicationContext, "spotgo_remembered_login", "spotgo.login.v1")
     }
-    val savedLogin = remember(credentialStore) {
-        credentialStore.read("login")?.let { runCatching { JSONObject(it) }.getOrNull() }
-    }
-    val email = rememberTextFieldState(initialText = savedLogin?.optString("email").orEmpty())
-    // Keep the visible password out of Android's saved instance state.
-    val password = remember { TextFieldState(initialText = savedLogin?.optString("password").orEmpty()) }
-    var keepSignedIn by rememberSaveable { mutableStateOf(savedLogin?.optBoolean("remember", true) ?: true) }
+    // Clear credentials saved by older builds. Session restore uses encrypted tokens.
+    LaunchedEffect(credentialStore) { credentialStore.clear() }
+    val email = rememberTextFieldState()
+    val password = remember { TextFieldState() }
+    var showLanguage by rememberSaveable { mutableStateOf(false) }
+    var showTerms by rememberSaveable { mutableStateOf(false) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var authError by remember { mutableStateOf<AuthError?>(null) }
     // Pendiente 2 — real Google sign-in runs while the account sheet opens.
@@ -203,8 +199,15 @@ fun LoginScreen(
                         .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         SpotGoWordmark()
+                        IconButton(onClick = { focusManager.clearFocus(); showLanguage = true }) {
+                            FigmaIcon(R.drawable.ic_translate, stringResource(R.string.profile_language))
+                        }
                     }
                     Text(stringResource(R.string.login_welcome), style = MaterialTheme.typography.headlineMedium)
                     Text(
@@ -260,30 +263,7 @@ fun LoginScreen(
                         onKeyboardAction = { focusManager.clearFocus() },
                         colors = loginFieldColors(),
                     )
-                    // Wrapping the two controls independently also works with larger accessibility fonts.
-                    androidx.compose.foundation.layout.FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier.heightIn(min = 48.dp).toggleable(
-                                value = keepSignedIn,
-                                role = Role.Checkbox,
-                                onValueChange = { checked ->
-                                    keepSignedIn = checked
-                                    if (!checked) {
-                                        credentialStore.clear()
-                                        credentialStore.write("login", """{"remember":false}""")
-                                    }
-                                },
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Checkbox(checked = keepSignedIn, onCheckedChange = null, modifier = Modifier.size(48.dp))
-                            Text(stringResource(R.string.login_remember), style = MaterialTheme.typography.bodyMedium)
-                        }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         TextButton(onClick = { focusManager.clearFocus(); onForgotPassword(email.text.toString().trim()) }) {
                             Text(stringResource(R.string.login_forgot_password))
                         }
@@ -291,17 +271,18 @@ fun LoginScreen(
                     Button(
                         onClick = {
                             focusManager.clearFocus()
-                            if (!signingIn) scope.launch {
-                                val submittedEmail = email.text.toString()
-                                val submittedPassword = password.text.toString()
-                                val rememberLogin = keepSignedIn
+                            val submittedEmail = email.text.toString()
+                            val submittedPassword = password.text.toString()
+                            if (submittedEmail.isBlank() || submittedPassword.isBlank()) {
+                                authError = AuthError.INVALID_FORM
+                            } else if (!signingIn) scope.launch {
                                 signingIn = true
                                 val result = try {
                                     withContext(Dispatchers.IO) {
                                         AuthRepository.sign_in(
                                             email = submittedEmail,
                                             password = submittedPassword,
-                                            keep_signed_in = rememberLogin,
+                                            keep_signed_in = true,
                                         )
                                     }
                                 } catch (cancelled: CancellationException) {
@@ -313,13 +294,6 @@ fun LoginScreen(
                                 }
                                 when (result) {
                                     is AuthResult.Success -> {
-                                        if (rememberLogin && keepSignedIn) {
-                                            credentialStore.write(
-                                                "login",
-                                                JSONObject().put("email", submittedEmail.trim())
-                                                    .put("password", submittedPassword).toString(),
-                                            )
-                                        }
                                         // 409 → sign in with the password first, then offer linking Google.
                                         if (AuthRepository.google_link_pending()) googleLinkSheet = true
                                         else onOpenDriver()
@@ -374,7 +348,7 @@ fun LoginScreen(
                                                 googleSigningIn = false
                                                 val auth = withContext(Dispatchers.IO) {
                                                     AuthRepository.sign_in_with_google(
-                                                        keep_signed_in = keepSignedIn,
+                                                        keep_signed_in = true,
                                                         email = result.email,
                                                         display_name = result.display_name,
                                                         external_subject = GoogleIdentity.subjectOf(result.id_token)
@@ -420,8 +394,30 @@ fun LoginScreen(
                 }
 
                 Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { focusManager.clearFocus(); showTerms = true },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 20.dp),
+                ) {
+                    Text(stringResource(R.string.register_terms_link))
+                }
             }
         }
+    }
+
+    if (showLanguage) LanguagePicker(onClose = { showLanguage = false })
+    if (showTerms) TermsViewer(onClose = { showTerms = false })
+
+    if (authError == AuthError.INVALID_FORM) {
+        StateBottomSheet(
+            title = stringResource(R.string.state_invalid_form_title),
+            message = stringResource(R.string.login_required_credentials),
+            tag = stringResource(R.string.state_invalid_form_tag),
+            primaryText = stringResource(R.string.state_action_review_form),
+            onPrimary = { authError = null },
+            secondaryText = stringResource(R.string.state_action_close),
+            onSecondary = { authError = null },
+            onDismissRequest = { authError = null },
+        )
     }
 
     if (authError == AuthError.INVALID_CREDENTIALS) {

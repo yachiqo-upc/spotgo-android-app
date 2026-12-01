@@ -1,7 +1,8 @@
 package com.yachiqo.spotgo.presentation.driver
 
-import android.app.Activity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -28,10 +29,11 @@ import com.yachiqo.spotgo.data.repository.RemoteVehicleRepository
 import com.yachiqo.spotgo.data.repository.VehicleListResult
 import com.yachiqo.spotgo.locale.AppLocale
 import com.yachiqo.spotgo.presentation.driver.components.*
+import com.yachiqo.spotgo.presentation.login.LanguagePicker
 import com.yachiqo.spotgo.presentation.login.TermsViewer
 import com.yachiqo.spotgo.ui.theme.SpotGoTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
 
 @Composable
 fun ProfileScreen(
@@ -39,7 +41,6 @@ fun ProfileScreen(
     onMyVehicles: () -> Unit,
     onPlans: () -> Unit,
     onPersonalInformation: () -> Unit,
-    onUnavailableAction: () -> Unit,
 ) {
     val profile = AuthRepository.current_profile()
     var remoteVehicleCount by remember { mutableStateOf<Int?>(null) }
@@ -51,13 +52,13 @@ fun ProfileScreen(
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
-        val (vehicles, subscriptions) = withContext(Dispatchers.IO) {
-            RemoteVehicleRepository.loadVehicles() to RemoteBillingRepository.loadSubscriptions()
-        }
-        when (vehicles) {
+        val vehicleRequest = async(Dispatchers.IO) { RemoteVehicleRepository.loadVehicles() }
+        val subscriptionRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadSubscriptions() }
+        when (val vehicles = vehicleRequest.await()) {
             is VehicleListResult.Success -> remoteVehicleCount = vehicles.vehicles.size
             VehicleListResult.Failure -> vehicleLoadFailed = true
         }
+        val subscriptions = subscriptionRequest.await()
         if (subscriptions == null) subscriptionLoadFailed = true
         else activeSubscription = subscriptions.firstOrNull { it.status == "ACTIVE" }
     }
@@ -106,61 +107,30 @@ fun ProfileScreen(
                 ),
             ) { languagePickerVisible = true }
             ProfileRow(stringResource(R.string.profile_subscription), subscriptionSummary, onPlans)
-            ProfileRow(stringResource(R.string.profile_permitted_zones), stringResource(R.string.profile_zones_summary),
-                onUnavailableAction)
             ProfileRow(
                 stringResource(R.string.profile_terms_conditions),
                 stringResource(R.string.profile_terms_conditions_summary),
             ) { termsVisible = true }
         }
-        DriverOutlineButton(stringResource(R.string.profile_sign_out), onSignOut, color = Color(0xFFFF4D5A))
+        val signOutColor = Color(0xFFFF7780)
+        OutlinedButton(
+            onClick = onSignOut,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, signOutColor.copy(alpha = 0.36f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = signOutColor.copy(alpha = 0.14f),
+                contentColor = signOutColor,
+            ),
+        ) {
+            Icon(painterResource(R.drawable.ic_sign_out), contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.profile_sign_out), style = MaterialTheme.typography.bodyLarge)
+        }
     }
 
-    if (languagePickerVisible) {
-        val activity = context as? Activity
-        val selectedLanguage = AppLocale.currentLanguageTag(context)
-        AlertDialog(
-            onDismissRequest = { languagePickerVisible = false },
-            title = { Text(stringResource(R.string.profile_language)) },
-            text = {
-                Column {
-                    LanguageChoice(
-                        label = stringResource(R.string.profile_language_english_us),
-                        selected = selectedLanguage.startsWith("en", ignoreCase = true),
-                        onClick = {
-                            activity?.let { AppLocale.select(it, AppLocale.ENGLISH_US) }
-                            languagePickerVisible = false
-                        },
-                    )
-                    LanguageChoice(
-                        label = stringResource(R.string.profile_language_spanish_latam),
-                        selected = selectedLanguage.startsWith("es", ignoreCase = true),
-                        onClick = {
-                            activity?.let { AppLocale.select(it, AppLocale.SPANISH_LATAM) }
-                            languagePickerVisible = false
-                        },
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { languagePickerVisible = false }) {
-                    Text(stringResource(R.string.payments_cancel))
-                }
-            },
-        )
-    }
+    if (languagePickerVisible) LanguagePicker(onClose = { languagePickerVisible = false })
     if (termsVisible) TermsViewer(onClose = { termsVisible = false })
-}
-
-@Composable
-private fun LanguageChoice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-    }
 }
 
 @Composable
@@ -177,5 +147,5 @@ private fun ProfileRow(title: String, subtitle: String, onClick: () -> Unit) {
 @Preview(widthDp = 412, heightDp = 915)
 @Composable
 private fun ProfilePreview() {
-    SpotGoTheme { ProfileScreen({}, {}, {}, {}, {}) }
+    SpotGoTheme { ProfileScreen({}, {}, {}, {}) }
 }

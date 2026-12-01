@@ -52,6 +52,28 @@ class RemoteRepositoryHttpTest {
     }
 
     @Test
+    fun viewReadsReuseDataOnlyWithinTheSameSessionAndInvalidateAfterWrite() {
+        val path = "/api/v1/vehicles"
+        server.handler = { request ->
+            if (request.method == "POST") StubResponse(201, "{}")
+            else StubResponse(200, request.authorization.orEmpty())
+        }
+        val initial = SpotGoApi.getCached(path)
+        assertEquals(initial, SpotGoApi.getCached(path))
+        assertEquals(1, server.requests.size)
+
+        SpotGoApi.post(path, "{}")
+        SpotGoApi.getCached(path)
+        assertEquals(listOf("GET", "POST", "GET"), server.requests.map { it.method })
+
+        SpotGoApi.set_tokens("other-account", "other-refresh")
+        val nextAccount = SpotGoApi.getCached(path)
+        assertNotEquals(initial, nextAccount)
+        assertEquals("Bearer other-account", server.requests.last().authorization)
+        assertEquals(4, server.requests.size)
+    }
+
+    @Test
     fun vehicleRegistrationUsesTheDriverEndpointAndMapsCreatedVehicle() {
         server.handler = { request ->
             assertEquals("POST", request.method)

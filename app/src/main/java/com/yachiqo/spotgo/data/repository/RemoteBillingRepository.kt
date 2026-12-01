@@ -208,18 +208,34 @@ object RemoteBillingRepository {
         }
     }
 
-    /** The API exposes documents by payment, so enumerate the account's payments. */
-    fun loadDocuments(): List<RemoteBillingDocumentEntry>? {
-        val payments = loadPayments() ?: return null
+    fun loadDocuments(): List<RemoteBillingDocumentEntry>? = loadPayments()?.let(::loadDocuments)
+
+    fun loadDocuments(payments: List<RemoteDigitalPayment>): List<RemoteBillingDocumentEntry>? {
+        if (payments.isEmpty()) return emptyList()
+        val byId = payments.associateBy { it.paymentId }
+        val response = SpotGoApi.getCached("/api/v1/billing-documents/mine")
+        if (response !is ApiResult.Success) return null
+        if (response.status == 200) {
+            return runCatching {
+                val rows = JSONArray(response.body)
+                (0 until rows.length()).mapNotNull { index ->
+                    val document = documentFrom(rows.getJSONObject(index))
+                    byId[document.paymentId]?.let { payment -> RemoteBillingDocumentEntry(document, payment) }
+                }.sortedByDescending { it.document.issuedAt }
+            }.getOrNull()
+        }
+        // Compatibility with deployments that only expose documents by payment.
+        if (response.status !in listOf(404, 405)) return null
         val result = mutableListOf<RemoteBillingDocumentEntry>()
-        for (payment in payments.filter { it.status == "APPROVED" }.sortedByDescending { it.createdAt }) {
+        var fetchFailed = false
+        for (payment in payments.filter { it.status == "APPROVED" || it.status == "REFUNDED" }) {
             when (val fetched = fetchDocument(payment.paymentId)) {
                 is DocumentFetch.Found -> result += RemoteBillingDocumentEntry(fetched.document, payment)
                 DocumentFetch.Missing -> Unit
-                DocumentFetch.Failed -> return null
+                DocumentFetch.Failed -> fetchFailed = true
             }
         }
-        return result
+        return if (result.isEmpty() && fetchFailed) null else result.sortedByDescending { it.document.issuedAt }
     }
 
     fun loadDocumentDetails(paymentId: String): RemoteBillingDocumentDetails? {
@@ -365,7 +381,7 @@ object RemoteBillingRepository {
     }
 
     private fun fetchDocument(paymentId: String): DocumentFetch = when (
-        val response = SpotGoApi.get("/api/v1/billing-documents?paymentId=$paymentId")
+        val response = SpotGoApi.getCached("/api/v1/billing-documents?paymentId=$paymentId")
     ) {
         is ApiResult.Success -> when {
             response.status in 200..299 -> runCatching { documentFrom(JSONObject(response.body)) }
@@ -376,7 +392,7 @@ object RemoteBillingRepository {
         ApiResult.NotConfigured, is ApiResult.Failure -> DocumentFetch.Failed
     }
 
-    private fun getArray(path: String): JSONArray? = when (val response = SpotGoApi.get(path)) {
+    private fun getArray(path: String): JSONArray? = when (val response = SpotGoApi.getCached(path)) {
         is ApiResult.Success -> if (response.status in 200..299) runCatching { JSONArray(response.body) }.getOrNull() else null
         ApiResult.NotConfigured, is ApiResult.Failure -> null
     }

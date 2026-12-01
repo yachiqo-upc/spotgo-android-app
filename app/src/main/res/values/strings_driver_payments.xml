@@ -125,4 +125,6 @@
     <string name="reserve_balance_blocked_title">Outstanding balance</string>
     <string name="reserve_balance_blocked_message">You have an unpaid additional charge, so new reservations are blocked. Pay the balance to keep booking.</string>
     <string name="reserve_balance_blocked_action">Review balance</string>
+    <string name="payments_back_to_methods">Back to payment methods</string>
+    <string name="payments_method_saving">Saving method…</string>
 </resources>

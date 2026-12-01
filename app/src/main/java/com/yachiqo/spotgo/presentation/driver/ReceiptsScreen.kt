@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,10 +42,11 @@ fun ReceiptsScreen(
     onBack: () -> Unit,
     onOpenDocument: (String) -> Unit,
 ) {
-    var filter by remember { mutableStateOf(DocumentFilter.ALL) }
+    var filter by rememberSaveable { mutableStateOf(DocumentFilter.ALL) }
     var documents by remember { mutableStateOf<List<RemoteBillingDocumentEntry>?>(null) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
+    var reload by remember { mutableStateOf(0) }
+    LaunchedEffect(reload) {
         loading = true
         documents = withContext(Dispatchers.IO) { RemoteBillingRepository.loadDocuments() }
         loading = false
@@ -85,8 +87,11 @@ fun ReceiptsScreen(
                     }
                 }
                 documents == null -> DriverPanel {
-                    Text(stringResource(R.string.receipts_load_error), Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.receipts_load_error),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                        DriverOutlineButton(stringResource(R.string.explore_refresh), onClick = { reload++ })
+                    }
                 }
                 filtered.isEmpty() -> Text(stringResource(R.string.receipts_empty), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)

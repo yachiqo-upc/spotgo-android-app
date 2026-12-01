@@ -129,7 +129,8 @@ fun ReceiptDetailScreen(
                 spot?.let { add(ReceiptLine(spotLabel, it.code, "")) }
             }
             subscription != null -> add(ReceiptLine(subscriptionLabel,
-                subscription.planCode, resources.getString(paymentStatusResource(subscription.status))))
+                resources.getString(planDisplayNameResource(subscription.planCode)),
+                resources.getString(paymentStatusResource(subscription.status))))
             charge != null -> add(ReceiptLine(chargeLabel, charge.reason, charge.chargeId))
             else -> add(ReceiptLine(operationLabel, detail.payment.operationType,
                 detail.payment.resultReference.orEmpty()))

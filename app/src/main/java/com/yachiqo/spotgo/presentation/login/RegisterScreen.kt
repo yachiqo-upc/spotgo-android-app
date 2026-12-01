@@ -26,6 +26,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -167,6 +172,8 @@ fun RegisterScreen(
                         onKeyboardAction = { focusManager.clearFocus() },
                         colors = loginFieldColors(),
                     )
+                    val policyTitle = stringResource(R.string.register_terms_link)
+                    val agreement = stringResource(R.string.register_terms, policyTitle)
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                             value = acceptedTerms, role = Role.Checkbox, onValueChange = { acceptedTerms = it },
@@ -175,14 +182,23 @@ fun RegisterScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Checkbox(checked = acceptedTerms, onCheckedChange = null, modifier = Modifier.size(48.dp))
-                        Text(stringResource(R.string.register_terms), style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f))
-                    }
-                    TextButton(
-                        onClick = { focusManager.clearFocus(); showTerms = true },
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) {
-                        Text(stringResource(R.string.register_terms_link))
+                        Text(
+                            buildAnnotatedString {
+                                append(agreement.substringBefore(policyTitle))
+                                withLink(
+                                    LinkAnnotation.Clickable(
+                                        tag = "terms-and-privacy",
+                                        styles = TextLinkStyles(style = SpanStyle(color = SpotGoAccent)),
+                                    ) {
+                                        focusManager.clearFocus()
+                                        showTerms = true
+                                    },
+                                ) { append(policyTitle) }
+                                append(agreement.substringAfter(policyTitle, ""))
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                     Button(
                         onClick = {
@@ -385,8 +401,9 @@ fun RegisterScreen(
     if (showTerms) TermsViewer(onClose = { showTerms = false })
 }
 
-// Official SpotGo Terms and Conditions, shown in-app instead of a bundled copy.
+// Official SpotGo legal pages.
 internal const val TERMS_URL = "https://yachiqo-upc.github.io/spotgo-landing/terms/"
+private const val PRIVACY_URL = "https://yachiqo-upc.github.io/spotgo-landing/privacy-policy/"
 private const val TERMS_HOST = "yachiqo-upc.github.io"
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -394,8 +411,10 @@ private const val TERMS_HOST = "yachiqo-upc.github.io"
 internal fun TermsViewer(onClose: () -> Unit) {
     // The page keeps its language in local storage; match the app language.
     val locale = stringResource(R.string.register_terms_locale)
-    var loading by remember { mutableStateOf(true) }
-    var failed by remember { mutableStateOf(false) }
+    var showPrivacy by rememberSaveable { mutableStateOf(false) }
+    val documentUrl = if (showPrivacy) PRIVACY_URL else TERMS_URL
+    var loading by remember(documentUrl) { mutableStateOf(true) }
+    var failed by remember(documentUrl) { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -416,6 +435,21 @@ internal fun TermsViewer(onClose: () -> Unit) {
                     }
                     Text(stringResource(R.string.register_terms_link), style = MaterialTheme.typography.titleMedium)
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !showPrivacy,
+                        onClick = { showPrivacy = false },
+                        label = { Text(stringResource(R.string.legal_terms_tab)) },
+                    )
+                    FilterChip(
+                        selected = showPrivacy,
+                        onClick = { showPrivacy = true },
+                        label = { Text(stringResource(R.string.legal_privacy_tab)) },
+                    )
+                }
                 if (failed) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(24.dp),
@@ -431,46 +465,48 @@ internal fun TermsViewer(onClose: () -> Unit) {
                     }
                 } else {
                     if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    AndroidView(
-                        factory = { context ->
-                            WebView(context).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                        val uri = request.url
-                                        if (uri.scheme == "https" && uri.host == TERMS_HOST) return false
-                                        // Mail and external links leave the viewer.
-                                        try {
-                                            view.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                        } catch (e: ActivityNotFoundException) {
-                                            // No app can open this link; stay on the terms.
+                    key(documentUrl) {
+                        AndroidView(
+                            factory = { context ->
+                                WebView(context).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                            val uri = request.url
+                                            if (uri.scheme == "https" && uri.host == TERMS_HOST) return false
+                                            // Mail and external links leave the viewer.
+                                            try {
+                                                view.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                            } catch (e: ActivityNotFoundException) {
+                                                // No app can open this link; stay on the terms.
+                                            }
+                                            return true
                                         }
-                                        return true
-                                    }
 
-                                    override fun onPageFinished(view: WebView, url: String?) {
-                                        view.evaluateJavascript(
-                                            "(function(){try{if(localStorage.getItem('spotgo-language')!=='$locale')" +
-                                                "{localStorage.setItem('spotgo-language','$locale');location.reload();" +
-                                                "return 'reload';}}catch(e){}return 'ready';})()",
-                                        ) { result -> if (result != "\"reload\"") loading = false }
-                                    }
+                                        override fun onPageFinished(view: WebView, url: String?) {
+                                            view.evaluateJavascript(
+                                                "(function(){try{if(localStorage.getItem('spotgo-language')!=='$locale')" +
+                                                    "{localStorage.setItem('spotgo-language','$locale');location.reload();" +
+                                                    "return 'reload';}}catch(e){}return 'ready';})()",
+                                            ) { result -> if (result != "\"reload\"") loading = false }
+                                        }
 
-                                    override fun onReceivedError(
-                                        view: WebView,
-                                        request: WebResourceRequest,
-                                        error: WebResourceError,
-                                    ) {
-                                        if (request.isForMainFrame) failed = true
+                                        override fun onReceivedError(
+                                            view: WebView,
+                                            request: WebResourceRequest,
+                                            error: WebResourceError,
+                                        ) {
+                                            if (request.isForMainFrame) failed = true
+                                        }
                                     }
+                                    loadUrl(documentUrl)
                                 }
-                                loadUrl(TERMS_URL)
-                            }
-                        },
-                        onRelease = { it.destroy() },
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                    )
+                            },
+                            onRelease = { it.destroy() },
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        )
+                    }
                 }
             }
         }

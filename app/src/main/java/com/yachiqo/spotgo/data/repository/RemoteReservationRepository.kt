@@ -38,7 +38,7 @@ sealed interface RemoteReservationChangeResult {
 object RemoteReservationRepository {
     fun loadReservations(): ReservationListResult {
         if (!SpotGoApi.is_configured()) return ReservationListResult.Failure
-        return when (val response = SpotGoApi.get("/api/v1/reservations")) {
+        return when (val response = SpotGoApi.getCached("/api/v1/reservations")) {
             is ApiResult.Success -> {
                 if (response.status !in 200..299) return ReservationListResult.Failure
                 val rows = runCatching { JSONArray(response.body) }.getOrNull()

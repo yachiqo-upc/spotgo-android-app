@@ -77,80 +77,78 @@ import java.time.LocalTime
 /** Sheets of the reservation details screen (mockups 07 / 07a / 37 / 37a / 37b). */
 private enum class DetailSheet { CANCEL, EXTEND, EXTEND_CONFIRM }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReservationProblemReport(reservationId: String) {
+private fun ReservationProblemReport(reservationId: String, onBack: () -> Unit, onNotice: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
     val sentMessage = stringResource(R.string.service_report_sent)
-    var open by rememberSaveable(reservationId) { mutableStateOf(false) }
     var subject by rememberSaveable(reservationId) { mutableStateOf("") }
     var details by rememberSaveable(reservationId) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
 
-    DriverOutlineButton(stringResource(R.string.service_report_title), onClick = {
-        failed = false
-        open = true
-    })
-    SnackbarHost(snackbar)
-    if (!open) return
-
-    AlertDialog(
-        onDismissRequest = { if (!sending) open = false },
-        title = { Text(stringResource(R.string.service_report_title)) },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = subject,
-                    onValueChange = { if (it.length <= 100) subject = it },
-                    label = { Text(stringResource(R.string.service_report_subject)) },
-                    singleLine = true,
-                    enabled = !sending,
-                )
-                OutlinedTextField(
-                    value = details,
-                    onValueChange = { if (it.length <= 500) details = it },
-                    label = { Text(stringResource(R.string.service_report_details)) },
-                    minLines = 2,
-                    enabled = !sending,
-                )
-                if (failed) Text(stringResource(R.string.service_report_failed), color = SpotGoError)
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !sending && subject.isNotBlank() && details.isNotBlank(), onClick = {
-                sending = true
-                failed = false
-                val payload = JSONObject()
-                    .put("reservationId", reservationId)
-                    .put("subject", subject.trim())
-                    .put("details", details.trim())
-                    .toString()
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        SpotGoApi.post("/api/v1/spot-operations/driver-reports", payload)
-                    }
-                    sending = false
-                    if (result is ApiResult.Success) {
-                        open = false
-                        subject = ""
-                        details = ""
-                        snackbar.showSnackbar(sentMessage)
-                    } else {
-                        failed = true
-                    }
+    androidx.activity.compose.BackHandler { if (!sending) onBack() }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text(stringResource(R.string.service_report_title)) },
+            windowInsets = WindowInsets(0),
+            navigationIcon = {
+                IconButton(onClick = onBack, enabled = !sending) {
+                    FigmaIcon(R.drawable.ic_back, stringResource(R.string.details_back))
                 }
-            }) { Text(stringResource(R.string.service_report_send)) }
-        },
-        dismissButton = {
-            TextButton(enabled = !sending, onClick = { open = false }) {
-                Text(stringResource(android.R.string.cancel))
-            }
-        },
-    )
+            },
+        )
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedTextField(
+                value = subject,
+                onValueChange = { if (it.length <= 100) subject = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.service_report_subject)) },
+                shape = RoundedCornerShape(16.dp),
+                singleLine = true,
+                enabled = !sending,
+            )
+            OutlinedTextField(
+                value = details,
+                onValueChange = { if (it.length <= 500) details = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.service_report_details)) },
+                shape = RoundedCornerShape(16.dp),
+                minLines = 3,
+                enabled = !sending,
+            )
+            if (failed) Text(stringResource(R.string.service_report_failed), color = SpotGoError)
+            DriverPrimaryButton(
+                label = stringResource(R.string.service_report_send),
+                enabled = !sending && subject.isNotBlank() && details.isNotBlank(),
+                onClick = {
+                    sending = true
+                    failed = false
+                    val payload = JSONObject()
+                        .put("reservationId", reservationId)
+                        .put("subject", subject.trim())
+                        .put("details", details.trim())
+                        .toString()
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            SpotGoApi.post("/api/v1/spot-operations/driver-reports", payload)
+                        }
+                        sending = false
+                        if (result is ApiResult.Success) {
+                            onNotice(sentMessage)
+                            onBack()
+                        } else failed = true
+                    }
+                },
+            )
+            DriverOutlineButton(stringResource(android.R.string.cancel), onClick = {
+                if (!sending) onBack()
+            })
+        }
+    }
 }
 
 /** Chosen extension of the extend flow (mockups 37b → 37a). */
@@ -529,6 +527,7 @@ private fun RemoteReservationDetailsScreen(
     onOpenPayments: () -> Unit,
     onOpenReservation: (String) -> Unit,
 ) {
+    var reporting by rememberSaveable(reservationId) { mutableStateOf(false) }
     var reservation by remember(reservationId) { mutableStateOf<Reservation?>(null) }
     var loading by remember(reservationId) { mutableStateOf(true) }
     var loadFailed by remember(reservationId) { mutableStateOf(false) }
@@ -598,6 +597,11 @@ private fun RemoteReservationDetailsScreen(
             ?: paymentMethods.firstOrNull { it.isDefault }?.tokenId
             ?: paymentMethods.firstOrNull()?.tokenId.orEmpty()
         loading = false
+    }
+
+    if (reporting) {
+        ReservationProblemReport(reservationId, { reporting = false }, onNotice)
+        return
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -835,7 +839,7 @@ private fun RemoteReservationDetailsScreen(
                     if (isEditable && hasApprovedPayment && current.parent_reservation_id == null) {
                         DriverOutlineButton(stringResource(R.string.details_edit), onClick = onEdit)
                     }
-                    ReservationProblemReport(reservationId)
+                    DriverOutlineButton(stringResource(R.string.service_report_title), onClick = { reporting = true })
                     if (isActive && runCatching { Instant.parse(current.end_at).isAfter(Instant.now()) }.getOrDefault(false)) {
                         DriverOutlineButton(
                             label = stringResource(R.string.remote_extension_action),

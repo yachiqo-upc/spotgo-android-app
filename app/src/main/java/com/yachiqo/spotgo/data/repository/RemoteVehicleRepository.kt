@@ -23,7 +23,7 @@ object RemoteVehicleRepository {
 
     fun loadVehicles(): VehicleListResult {
         if (!SpotGoApi.is_configured()) return VehicleListResult.Failure
-        return when (val response = SpotGoApi.get("/api/v1/vehicles")) {
+        return when (val response = SpotGoApi.getCached("/api/v1/vehicles")) {
             is ApiResult.Success -> {
                 if (response.status !in 200..299) return VehicleListResult.Failure
                 val rows = runCatching { JSONArray(response.body) }.getOrNull()

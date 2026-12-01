@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">SpotGo</string>
+    <string name="app_name">SpotGo Driver</string>
     <string name="session_restoring">Restoring your session…</string>
     <string name="backend_required_title">SpotGo backend required</string>
     <string name="backend_required_message">Set SPOTGO_API_BASE_URL in local.properties and start the SpotGo backend to continue.</string>
@@ -133,4 +133,5 @@
     <string name="service_report_send">Send report</string>
     <string name="service_report_sent">Report sent to the parking administrator.</string>
     <string name="service_report_failed">Could not send the report. Try again.</string>
+    <string name="login_required_credentials">Enter your email and password to sign in.</string>
 </resources>

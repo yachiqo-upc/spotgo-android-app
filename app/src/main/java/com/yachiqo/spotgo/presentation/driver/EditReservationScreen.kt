@@ -301,7 +301,6 @@ private fun RemoteEditReservationScreen(
     LaunchedEffect(reservationId) {
         loading = true
         val result = withContext(Dispatchers.IO) {
-            RemoteParkingRepository.loadFacilities()
             RemoteReservationRepository.loadReservation(reservationId)
         }
         if (result is RemoteReservationResult.Success) reservation = result.reservation else loadFailed = true
@@ -345,10 +344,27 @@ private fun RemoteEditReservationForm(
             else -> dateChoice
         }
     }
-    var startTime by rememberSaveable(reservation.reservation_id) { mutableStateOf(isoClock(reservation.start_at)) }
-    val originalHours = Duration.between(originalStart, originalEnd).toMinutes() / 60.0
-    val durationOptions = (listOf(originalHours) + listOf(1.0, 2.0, 3.0, 4.0)).distinct()
-    var durationHours by rememberSaveable(reservation.reservation_id) { mutableStateOf(originalHours) }
+    var rangeStart by rememberSaveable(reservation.reservation_id) { mutableStateOf<Int?>(null) }
+    var rangeEnd by rememberSaveable(reservation.reservation_id) { mutableStateOf<Int?>(null) }
+    var timeline by remember { mutableStateOf<List<Boolean>?>(null) }
+    var loadingTimeline by remember { mutableStateOf(true) }
+    var spotCode by remember(reservation.spot_id) { mutableStateOf("") }
+    LaunchedEffect(reservation.spot_id, reservation.zone_id) {
+        spotCode = withContext(Dispatchers.IO) {
+            RemoteParkingRepository.spotById(reservation.spot_id)?.code ?: run {
+                val response = SpotGoApi.getCached("/api/v1/parking-spots?zoneId=${reservation.zone_id}")
+                val result = response as? com.yachiqo.spotgo.data.remote.ApiResult.Success
+                result?.let {
+                    runCatching {
+                        val spots = org.json.JSONArray(it.body)
+                        (0 until spots.length()).asSequence().mapNotNull(spots::optJSONObject)
+                            .firstOrNull { row -> row.optString("spotId") == reservation.spot_id }
+                            ?.optString("code")
+                    }.getOrNull()
+                }.orEmpty()
+            }
+        }
+    }
     var sheet by rememberSaveable { mutableStateOf<EditSheet?>(null) }
     var paymentMethods by remember(reservation.reservation_id) { mutableStateOf(emptyList<RemotePaymentMethod>()) }
     var selectedTokenId by rememberSaveable(reservation.reservation_id) { mutableStateOf("") }
@@ -386,14 +402,15 @@ private fun RemoteEditReservationForm(
         tomorrowLabel -> PeruClock.today().plusDays(1)
         else -> originalDate
     }
-    val validTimes = if (targetDate == PeruClock.today())
-        START_TIME_OPTIONS.filter { parseClock(it) > PeruClock.minutesOfDay() }
-    else START_TIME_OPTIONS
-    LaunchedEffect(targetDate, validTimes) {
-        if (startTime !in validTimes && validTimes.isNotEmpty()) startTime = validTimes.first()
+    LaunchedEffect(reservation.reservation_id, targetDate) {
+        loadingTimeline = true
+        timeline = loadReservationTimeline(
+            reservation.spot_id, reservation.zone_id, targetDate, reservation.reservation_id,
+        )
+        loadingTimeline = false
     }
-    val newStart = LocalDateTime.of(targetDate, java.time.LocalTime.ofSecondOfDay(parseClock(startTime) * 60L))
-    val newEnd = newStart.plusMinutes((durationHours * 60).toLong())
+    val newStart = targetDate.atStartOfDay().plusMinutes((rangeStart ?: 0).toLong())
+    val newEnd = targetDate.atStartOfDay().plusMinutes((rangeEnd ?: 0).toLong())
     val editable = reservation.status == com.yachiqo.spotgo.data.model.ReservationStatus.RESERVED &&
         runCatching { Instant.parse(reservation.start_at).minusSeconds(300).isAfter(Instant.now()) }.getOrDefault(false)
     val remoteChangePending = pendingChangeId.isNotBlank()
@@ -405,6 +422,9 @@ private fun RemoteEditReservationForm(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.edit_reservation_number, reservation.reservation_id), style = MaterialTheme.typography.titleMedium)
+                if (spotCode.isNotBlank()) {
+                    Text(stringResource(R.string.booking_selected_spot, spotCode), style = MaterialTheme.typography.bodyMedium)
+                }
                 Text(stringResource(R.string.edit_current_schedule, isoDateLabel(reservation.start_at), isoClock(reservation.start_at), isoClock(reservation.end_at)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(stringResource(R.string.edit_current_amount, money(reservation.amount)), style = MaterialTheme.typography.bodyMedium,
@@ -416,13 +436,11 @@ private fun RemoteEditReservationForm(
                 style = MaterialTheme.typography.bodySmall, color = SpotGoError)
         }
         PickerField(stringResource(R.string.zone_date), dateChoice, onClick = { sheet = EditSheet.DATE })
-        PickerField(stringResource(R.string.zone_start_time), startTime, onClick = { sheet = EditSheet.TIME })
-        PickerField(stringResource(R.string.zone_duration), "${formatHours(durationHours)} h",
-            onClick = { sheet = EditSheet.DURATION })
-        DriverPanel(outlined = true) {
-            Text(stringResource(R.string.edit_new_schedule, newStart.toLocalDate(), isoClock(newStart.toString()), isoClock(newEnd.toString())),
-                Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (editable && !remoteChangePending) {
+            ReservationTimeline(spotCode, timeline, loadingTimeline, rangeStart, rangeEnd, { start, end ->
+                rangeStart = start
+                rangeEnd = end
+            })
         }
         if (remoteChangePending && pendingPaymentId.isBlank()) {
             Text(stringResource(R.string.edit_payment_method_required),
@@ -440,7 +458,9 @@ private fun RemoteEditReservationForm(
                 remoteChangePending -> stringResource(R.string.edit_action_pay_difference)
                 else -> stringResource(R.string.edit_update)
             },
-            enabled = editable && !busy && (!remoteChangePending || selectedTokenId.isNotBlank() || pendingPaymentId.isNotBlank()),
+            enabled = editable && !busy && if (remoteChangePending) {
+                selectedTokenId.isNotBlank() || pendingPaymentId.isNotBlank()
+            } else rangeStart != null && rangeEnd != null && !PeruClock.isPast(newStart),
             onClick = {
                 if (pendingPaymentId.isNotBlank()) {
                     scope.launch {
@@ -523,21 +543,20 @@ private fun RemoteEditReservationForm(
 
     when (sheet) {
         EditSheet.DATE -> OptionsSheet(
-            title = stringResource(R.string.zone_date), options = dateOptions, selected = dateChoice,
-            onSelect = { dateChoice = it; sheet = null }, onDismissRequest = { sheet = null },
-        )
-        EditSheet.TIME -> OptionsSheet(
-            title = stringResource(R.string.zone_start_time), options = validTimes, selected = startTime,
-            onSelect = { startTime = it; sheet = null }, onDismissRequest = { sheet = null },
-        )
-        EditSheet.DURATION -> OptionsSheet(
-            title = stringResource(R.string.zone_duration),
-            options = durationOptions.map { "${formatHours(it)} h" }, selected = "${formatHours(durationHours)} h",
-            onSelect = { chosen ->
-                durationHours = durationOptions.firstOrNull { "${formatHours(it)} h" == chosen } ?: durationHours
+            stringResource(R.string.zone_date), dateOptions, dateChoice,
+            onSelect = {
+                if (dateChoice != it) {
+                    dateChoice = it
+                    timeline = null
+                    loadingTimeline = true
+                    rangeStart = null
+                    rangeEnd = null
+                }
                 sheet = null
-            }, onDismissRequest = { sheet = null },
+            },
+            onDismissRequest = { sheet = null },
         )
+        EditSheet.TIME, EditSheet.DURATION -> Unit
         null -> Unit
     }
 }

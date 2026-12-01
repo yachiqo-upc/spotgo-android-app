@@ -84,7 +84,7 @@ private object BackendTestDriver {
 
 /**
  * Provisions and signs in with a test Driver account, then waits for the workspace.
- * "Keep me signed in" is checked by default on the login screen, so
+ * Sign-in always persists the token, so
  * the session lasts longer than the test.
  */
 internal fun ComposeTestRule.signIn() {
