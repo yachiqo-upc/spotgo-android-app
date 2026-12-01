@@ -41,7 +41,7 @@ enum class DriverDestination(@get:StringRes val label: Int, @get:DrawableRes val
 
 private enum class DriverFlow {
     MAIN, ZONE_DETAILS, CONFIRMED, VEHICLES, VEHICLE_ADD, RESERVATION_DETAILS, RESERVATION_EDIT,
-    PAYMENT_BALANCE, RECEIPTS, RECEIPT_DETAIL, PLANS, PERSONAL_INFORMATION,
+    PAYMENT_BALANCE, PAYMENT_METHOD_ADD, RECEIPTS, RECEIPT_DETAIL, PLANS, PERSONAL_INFORMATION,
 }
 
 @Composable
@@ -136,6 +136,11 @@ fun DriverLayout(
                 onPaid = { flow = balanceParent },
                 onNotice = notice,
             )
+            else if (flow == DriverFlow.PAYMENT_METHOD_ADD) AddPaymentMethodScreen(
+                onBack = { flow = DriverFlow.MAIN },
+                onSaved = { flow = DriverFlow.MAIN },
+                onNotice = notice,
+            )
             else if (flow == DriverFlow.RECEIPTS) ReceiptsScreen(
                 onBack = { flow = DriverFlow.MAIN },
                 onOpenDocument = { documentId = it; receiptParent = DriverFlow.RECEIPTS; flow = DriverFlow.RECEIPT_DETAIL },
@@ -190,13 +195,13 @@ fun DriverLayout(
                     onOpenReceipts = { flow = DriverFlow.RECEIPTS },
                     onOpenDocument = { documentId = it; receiptParent = DriverFlow.MAIN; flow = DriverFlow.RECEIPT_DETAIL },
                     onNotice = notice,
+                    onOpenAddMethod = { flow = DriverFlow.PAYMENT_METHOD_ADD },
                 )
                 DriverDestination.PROFILE -> ProfileScreen(
                     onSignOut = onBackToLogin,
                     onMyVehicles = { vehiclesParent = DriverFlow.MAIN; flow = DriverFlow.VEHICLES },
                     onPlans = { flow = DriverFlow.PLANS },
                     onPersonalInformation = { flow = DriverFlow.PERSONAL_INFORMATION },
-                    onUnavailableAction = unavailableAction,
                 )
             }
         }

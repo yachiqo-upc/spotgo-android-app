@@ -23,12 +23,31 @@ object SpotGoApi {
     private const val REFRESH_EXPIRY_KEY = "refresh_expires_at"
     private const val REFRESH_PATH = "/api/v1/authentication/refresh"
     private val tokenLock = Any()
+    private val cacheLock = Any()
+    private var sessionVersion = 0L
+    private var cacheVersion = 0L
+    private val readCache = linkedMapOf<String, CachedRead>()
+
+    private data class CachedRead(val response: ApiResult.Success, val storedAt: Long)
+
+    internal data class ReadCacheStamp(val baseUrl: String, val session: Long, val version: Long)
+
+    internal fun readCacheStamp(): ReadCacheStamp = synchronized(cacheLock) {
+        ReadCacheStamp(base_url, sessionVersion, cacheVersion)
+    }
+
+    private fun invalidateReadCache(newSession: Boolean = false) = synchronized(cacheLock) {
+        if (newSession) sessionVersion++
+        cacheVersion++
+        readCache.clear()
+    }
 
     @Volatile private var accessToken: String? = null
     @Volatile private var refreshToken: String? = null
     @Volatile private var refreshExpiresAt: String? = null
     @Volatile private var persistTokens = false
     private var tokenStore: EncryptedPreferences? = null
+    @Volatile private var catalogStore: EncryptedPreferences? = null
 
     val base_url: String
         get() {
@@ -59,6 +78,8 @@ object SpotGoApi {
         synchronized(tokenLock) {
             if (tokenStore != null) return
             tokenStore = EncryptedPreferences(context.applicationContext)
+            catalogStore = EncryptedPreferences(context.applicationContext, "spotgo_catalog_cache",
+                "spotgo.catalog.cache.v1")
             accessToken = tokenStore?.read(ACCESS_KEY)
             refreshToken = tokenStore?.read(REFRESH_KEY)
             refreshExpiresAt = tokenStore?.read(REFRESH_EXPIRY_KEY)
@@ -77,6 +98,7 @@ object SpotGoApi {
         persist: Boolean = true,
     ) {
         synchronized(tokenLock) {
+            invalidateReadCache(newSession = true)
             accessToken = access
             refreshToken = refresh
             this.refreshExpiresAt = refreshExpiresAt
@@ -95,15 +117,67 @@ object SpotGoApi {
 
     fun clear_tokens() {
         synchronized(tokenLock) {
+            invalidateReadCache(newSession = true)
             accessToken = null
             refreshToken = null
             refreshExpiresAt = null
             persistTokens = false
             tokenStore?.clear()
+            catalogStore?.clear()
         }
     }
 
     fun get(path: String): ApiResult = request("GET", path, null, authenticated = true)
+
+    /** Short-lived authenticated read for view data. Mutation and booking checks use uncached requests. */
+    internal fun getCached(path: String, maxAgeMillis: Long = 15_000): ApiResult {
+        val (stamp, bearer) = synchronized(tokenLock) { readCacheStamp() to accessToken }
+        if (bearer.isNullOrBlank()) return get(path)
+        val key = "${stamp.baseUrl}$path"
+        val now = System.nanoTime()
+        synchronized(cacheLock) {
+            val entry = readCache[key]
+            if (stamp == readCacheStamp() && entry != null &&
+                now - entry.storedAt < maxAgeMillis * 1_000_000
+            ) return entry.response
+        }
+        val durableKey = catalogCacheKey(path, stamp, bearer)
+        synchronized(cacheLock) {
+            if (durableKey != null && stamp == readCacheStamp()) {
+                val record = catalogStore?.read(durableKey)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val age = record?.optLong("at")?.let { System.currentTimeMillis() - it }
+                if (record != null && age != null && age in 0 until maxAgeMillis) {
+                    return ApiResult.Success(200, record.optString("body"))
+                }
+            }
+        }
+        val result = get(path)
+        if (result is ApiResult.Success && result.status in 200..299) {
+            synchronized(cacheLock) {
+                if (stamp == readCacheStamp()) {
+                    if (readCache.size >= 128) readCache.remove(readCache.keys.first())
+                    readCache[key] = CachedRead(result, System.nanoTime())
+                    if (durableKey != null && result.status == 200 && result.body.length <= 256_000) {
+                        catalogStore?.write(durableKey, JSONObject()
+                            .put("at", System.currentTimeMillis()).put("body", result.body).toString())
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun catalogCacheKey(path: String, stamp: ReadCacheStamp, bearer: String): String? {
+        if (path != "/api/v1/tenants" && !path.startsWith("/api/v1/parking-zones?tenantId=") &&
+            !path.startsWith("/api/v1/parking-spots?zoneId=")) return null
+        return runCatching {
+            val payload = java.util.Base64.getUrlDecoder().decode(bearer.split('.')[1])
+            val account = java.util.UUID.fromString(JSONObject(payload.toString(Charsets.UTF_8)).getString("sub"))
+            java.security.MessageDigest.getInstance("SHA-256").digest(
+                "${stamp.baseUrl}|$account|$path".toByteArray(Charsets.UTF_8),
+            ).joinToString("") { "%02x".format(it) }
+        }.getOrNull()
+    }
 
     fun getPdf(path: String): ApiResult = request("GET", path, null, authenticated = true, accept = "application/pdf")
 
@@ -140,16 +214,33 @@ object SpotGoApi {
         accept: String = "application/json",
     ): ApiResult {
         if (!is_configured()) return ApiResult.NotConfigured
-        val first = requestOnce(method, path, jsonBody, if (authenticated) accessToken else null, accept)
-        if (authenticated && first is ApiResult.Success && first.status == 401 && path != REFRESH_PATH) {
-            if (refreshSession()) {
-                return requestOnce(method, path, jsonBody, accessToken, accept)
-            }
+        val (session, bearer) = synchronized(tokenLock) {
+            readCacheStamp() to if (authenticated) accessToken else null
         }
-        return first
+        val first = requestOnce(method, path, jsonBody, bearer, accept)
+        val response = if (authenticated && first is ApiResult.Success && first.status == 401 &&
+            path != REFRESH_PATH && refreshSession(bearer, session)
+        ) {
+            val refreshedBearer = synchronized(tokenLock) {
+                accessToken.takeIf { readCacheStamp().session == session.session }
+            }
+            if (refreshedBearer == null) ApiResult.Failure("Session changed")
+            else requestOnce(method, path, jsonBody, refreshedBearer, accept)
+        } else first
+        if (authenticated && readCacheStamp().session != session.session &&
+            (response !is ApiResult.Success || response.status != 401)
+        ) {
+            return ApiResult.Failure("Session changed")
+        }
+        if (authenticated && method != "GET" && response is ApiResult.Success && response.status in 200..299) {
+            invalidateReadCache()
+        }
+        return response
     }
 
-    private fun refreshSession(): Boolean = synchronized(tokenLock) {
+    private fun refreshSession(bearer: String?, session: ReadCacheStamp): Boolean = synchronized(tokenLock) {
+        if (readCacheStamp().session != session.session) return@synchronized false
+        if (!accessToken.isNullOrBlank() && accessToken != bearer) return@synchronized true
         val refresh = refreshToken ?: return@synchronized false
         val response = requestOnce(
             "POST",

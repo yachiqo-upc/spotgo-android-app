@@ -61,12 +61,13 @@ import com.yachiqo.spotgo.ui.theme.SpotGoWarning
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
 /** Sheets of the zone-details reserve flow (mockup 04 + wireflow driver-02). */
 private enum class ZoneSheet {
-    VEHICLE, DATE, TIME, DURATION, SPOTS, REVIEW,
+    VEHICLE, DATE, REVIEW,
     NO_VEHICLE, ZONE_FULL, VEHICLE_BUSY, SPOT_TAKEN, OUTSTANDING_BALANCE, PAST_TIME,
     PAYMENT_METHOD_LOADING, PAYMENT_METHOD_SELECTION, PAYMENT_METHOD_UNAVAILABLE, PAYMENT_ERROR,
 }
@@ -104,7 +105,9 @@ fun ZoneDetailsScreen(
     LaunchedEffect(backendMode, zoneId) {
         if (backendMode && RemoteParkingRepository.facilityForZone(zoneId) == null) {
             catalogLoading = true
-            catalogFailed = RemoteParkingRepository.loadFacilities() !is com.yachiqo.spotgo.data.repository.ParkingCatalogResult.Success
+            catalogFailed = withContext(Dispatchers.IO) {
+                RemoteParkingRepository.loadFacilities()
+            } !is com.yachiqo.spotgo.data.repository.ParkingCatalogResult.Success
             catalogLoading = false
         }
     }
@@ -126,7 +129,12 @@ fun ZoneDetailsScreen(
         }
         return
     }
-    val zone = remoteZone ?: ParkingRepository.zone_by_id(zoneId) ?: ParkingRepository.zones().first()
+    val initialZone = remoteZone ?: ParkingRepository.zone_by_id(zoneId) ?: ParkingRepository.zones().first()
+    val floors = remoteFacility?.zones.orEmpty().ifEmpty { listOf(initialZone) }
+        .sortedBy { floor -> floor.name.filterNot(Char::isWhitespace).lowercase(java.util.Locale.ROOT) }
+    var floorId by rememberSaveable(zoneId) { mutableStateOf(zoneId) }
+    var selectedSpot by remember { mutableStateOf<ParkingSpot?>(null) }
+    val zone = floors.firstOrNull { it.zone_id == selectedSpot?.zone_id } ?: initialZone
     val availableCount = if (backendMode) {
         remoteFacility?.availabilityByZone?.get(zone.zone_id) ?: 0
     } else ParkingRepository.available_count(zone.zone_id)
@@ -135,7 +143,12 @@ fun ZoneDetailsScreen(
     var remotePlanDiscount by remember(zoneId) { mutableStateOf(0) }
     var remoteHasOpenBalance by remember(zoneId) { mutableStateOf(false) }
     var remoteDriverDataFailed by remember(zoneId) { mutableStateOf(false) }
-    var remoteSpots by remember(zoneId) { mutableStateOf(emptyList<ParkingSpot>()) }
+    var floorStatus by remember { mutableStateOf<Map<String, RemoteParkingRepository.SpotAvailability>?>(null) }
+    var placements by remember { mutableStateOf(emptyList<SpotPlacement>()) }
+    var timeline by remember { mutableStateOf<List<Boolean>?>(null) }
+    var loadingHours by remember { mutableStateOf(false) }
+    var rangeStart by remember { mutableStateOf<Int?>(null) }
+    var rangeEnd by remember { mutableStateOf<Int?>(null) }
     var loadingSpots by remember { mutableStateOf(false) }
     var loadingDriverData by remember(backendMode, zoneId) { mutableStateOf(backendMode) }
     var selectedTokenId by rememberSaveable { mutableStateOf("") }
@@ -143,12 +156,11 @@ fun ZoneDetailsScreen(
     LaunchedEffect(backendMode, zoneId) {
         if (backendMode) {
             val loaded = withContext(Dispatchers.IO) {
-                LoadedZoneDriverData(
-                    vehicles = RemoteVehicleRepository.loadVehicles(),
-                    paymentMethods = RemoteBillingRepository.loadPaymentMethods(),
-                    subscriptions = RemoteBillingRepository.loadSubscriptions(),
-                    balances = RemoteBillingRepository.loadBalances(),
-                )
+                val vehicles = async { RemoteVehicleRepository.loadVehicles() }
+                val paymentMethods = async { RemoteBillingRepository.loadPaymentMethods() }
+                val subscriptions = async { RemoteBillingRepository.loadSubscriptions() }
+                val balances = async { RemoteBillingRepository.loadBalances() }
+                LoadedZoneDriverData(vehicles.await(), paymentMethods.await(), subscriptions.await(), balances.await())
             }
             val vehicleResult = loaded.vehicles
             val tokenResult = loaded.paymentMethods
@@ -175,8 +187,10 @@ fun ZoneDetailsScreen(
     // no slot left the form starts on "Tomorrow" with a valid start time.
     val todayLabel = stringResource(R.string.zone_today)
     val tomorrowLabel = stringResource(R.string.zone_tomorrow)
+    val nextHalfHour = ((PeruClock.minutesOfDay() / 30) + 1) * 30
     var dateOption by rememberSaveable {
-        mutableStateOf(if (availableStartOptions(todayLabel).isEmpty()) tomorrowLabel else todayLabel)
+        val noToday = if (backendMode) nextHalfHour >= 24 * 60 else availableStartOptions(todayLabel).isEmpty()
+        mutableStateOf(if (noToday) tomorrowLabel else todayLabel)
     }
     LaunchedEffect(todayLabel, tomorrowLabel) {
         dateOption = when (dateOption) {
@@ -185,12 +199,33 @@ fun ZoneDetailsScreen(
             else -> dateOption
         }
     }
-    var startTime by rememberSaveable {
-        mutableStateOf(availableStartOptions(todayLabel).firstOrNull() ?: START_TIME_OPTIONS.first())
-    }
-    var durationHours by rememberSaveable { mutableStateOf(2) }
+    val startTime = formatClock(rangeStart ?: 0)
+    val timeConfirmed = rangeStart != null && rangeEnd != null
+    val durationMinutes = if (timeConfirmed) requireNotNull(rangeEnd) - requireNotNull(rangeStart) else 0
+    val bookingDate = PeruClock.today().plusDays(if (dateOption == tomorrowLabel) 1 else 0)
+    val step = if (backendMode) 30 else 60
     var sheet by remember { mutableStateOf<ZoneSheet?>(null) }
-    var selectedSpot by remember { mutableStateOf<ParkingSpot?>(null) }
+    LaunchedEffect(floorId, backendMode) {
+        floorStatus = null
+        placements = emptyList()
+        if (!backendMode) return@LaunchedEffect
+        loadingSpots = true
+        val now = java.time.Instant.now()
+        val availability = async(Dispatchers.IO) {
+            RemoteParkingRepository.spotAvailability(floorId, now.toString(), now.plusSeconds(60).toString())
+        }
+        placements = withContext(Dispatchers.IO) { loadSpotPlacements(floorId) }
+        floorStatus = availability.await()?.associateBy { it.spot.spot_id }
+        loadingSpots = false
+    }
+    LaunchedEffect(selectedSpot, bookingDate) {
+        timeline = null
+        val spot = selectedSpot ?: return@LaunchedEffect
+        loadingHours = true
+        timeline = if (backendMode) loadReservationTimeline(spot.spot_id, spot.zone_id, bookingDate)
+        else List(24) { hour -> formatClock(hour * 60) in availableStartOptions(dateOption) }
+        loadingHours = false
+    }
     var paying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -199,17 +234,7 @@ fun ZoneDetailsScreen(
     val vehicleLabel = vehicleOptions.firstOrNull { it.first.vehicle_id == vehicleId }?.second
         ?: stringResource(R.string.reserve_no_vehicle_field)
     val openUntil = zone.open_until.ifBlank { stringResource(R.string.zone_hours_unavailable) }
-    val durationOptions = listOf(
-        stringResource(R.string.duration_1), stringResource(R.string.duration_2),
-        stringResource(R.string.duration_3), stringResource(R.string.duration_4),
-    )
-    val durationLabel = when (durationHours) {
-        1 -> durationOptions[0]
-        3 -> durationOptions[2]
-        4 -> durationOptions[3]
-        else -> durationOptions[1]
-    }
-    val grossTotal = zone.hourly_price * durationHours
+    val grossTotal = zone.hourly_price * durationMinutes / 60.0
     // US20 — the plan discount (Free 0% · Plus 10/15%) applies to the quote.
     val planDiscount = if (backendMode) remotePlanDiscount else PaymentRepository.subscription_discount_percent()
     val total = if (backendMode) grossTotal * (100 - planDiscount.coerceIn(0, 100)) / 100.0
@@ -224,7 +249,7 @@ fun ZoneDetailsScreen(
             })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)
             .padding(top = 14.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            ZoneMap(zone, onUnavailableAction, backendMode)
+            ZoneMap(initialZone, onUnavailableAction, backendMode)
             Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(zone.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -259,14 +284,38 @@ fun ZoneDetailsScreen(
                 value = vehicleLabel,
                 onClick = { sheet = ZoneSheet.VEHICLE },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PickerField(stringResource(R.string.zone_date), dateOption,
-                    Modifier.weight(1f), onClick = { sheet = ZoneSheet.DATE })
-                PickerField(stringResource(R.string.zone_start_time), startTime,
-                    Modifier.weight(1f), onClick = { sheet = ZoneSheet.TIME })
+            PickerField(stringResource(R.string.zone_date), dateOption, onClick = { sheet = ZoneSheet.DATE })
+            ReservationFloorPlan(
+                floors = floors,
+                floorId = floorId,
+                spots = if (backendMode) RemoteParkingRepository.spotsForZone(floorId)
+                    else ParkingRepository.available_spots(floorId),
+                placements = placements,
+                status = floorStatus,
+                loading = loadingSpots,
+                confirmed = selectedSpot,
+                onFloor = { nextFloor ->
+                    if (nextFloor != floorId) {
+                        floorId = nextFloor
+                        selectedSpot = null
+                        rangeStart = null
+                        rangeEnd = null
+                    }
+                },
+                onConfirmSpot = {
+                    selectedSpot = it
+                    timeline = null
+                    loadingHours = true
+                    rangeStart = null
+                    rangeEnd = null
+                },
+            )
+            selectedSpot?.let { spot ->
+                ReservationTimeline(spot.code, timeline, loadingHours, rangeStart, rangeEnd, { start, end ->
+                    rangeStart = start
+                    rangeEnd = end
+                }, step)
             }
-            PickerField(stringResource(R.string.zone_duration), durationLabel,
-                onClick = { sheet = ZoneSheet.DURATION })
 
             if (planDiscount > 0) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -292,40 +341,21 @@ fun ZoneDetailsScreen(
 
             DriverPrimaryButton(
                 label = stringResource(R.string.zone_continue),
-                enabled = !loadingSpots && !loadingDriverData && !remoteDriverDataFailed,
+                enabled = !loadingDriverData && selectedSpot != null && timeConfirmed,
                 onClick = {
                     when {
+                        remoteDriverDataFailed -> {
+                            paymentError = resources.getString(R.string.zone_backend_data_error)
+                            sheet = ZoneSheet.PAYMENT_ERROR
+                        }
                         vehicles.isEmpty() -> sheet = ZoneSheet.NO_VEHICLE
-                        remoteDriverDataFailed -> sheet = ZoneSheet.PAYMENT_ERROR
                         backendMode && remoteHasOpenBalance -> sheet = ZoneSheet.OUTSTANDING_BALANCE
                         !backendMode && availableCount == 0 -> sheet = ZoneSheet.ZONE_FULL
                         backendMode && remotePaymentMethods.isEmpty() -> sheet = ZoneSheet.PAYMENT_METHOD_UNAVAILABLE
                         !backendMode && PaymentRepository.has_open_balance() -> sheet = ZoneSheet.OUTSTANDING_BALANCE
-                        // User request — the slot must still be in the future (Peru time).
                         PeruClock.isPast(ParkingRepository.resolve_start(dateOption, startTime)) ->
                             sheet = ZoneSheet.PAST_TIME
-                        else -> {
-                            selectedSpot = null
-                            if (backendMode) {
-                                loadingSpots = true
-                                scope.launch {
-                                    val start = ParkingRepository.resolve_start(dateOption, startTime)
-                                        .atZone(ZoneId.of("America/Lima")).toInstant()
-                                    val end = start.plusSeconds(durationHours * 3600L)
-                                    val result = withContext(Dispatchers.IO) {
-                                        RemoteParkingRepository.availableSpots(zone.zone_id, start.toString(), end.toString())
-                                    }
-                                    loadingSpots = false
-                                    if (result == null) {
-                                        paymentError = resources.getString(R.string.zone_availability_check_error)
-                                        sheet = ZoneSheet.PAYMENT_ERROR
-                                    } else {
-                                        remoteSpots = result
-                                        sheet = if (result.isEmpty()) ZoneSheet.ZONE_FULL else ZoneSheet.SPOTS
-                                    }
-                                }
-                            } else sheet = ZoneSheet.SPOTS
-                        }
+                        else -> sheet = ZoneSheet.REVIEW
                     }
                 },
             )
@@ -352,45 +382,15 @@ fun ZoneDetailsScreen(
             options = listOf(todayLabel, tomorrowLabel),
             selected = dateOption,
             onSelect = { label ->
-                dateOption = label
-                // A date change can leave the start time in the past.
-                val validTimes = availableStartOptions(label)
-                if (startTime !in validTimes) startTime = validTimes.firstOrNull() ?: startTime
-                sheet = null
-            },
-            onDismissRequest = { sheet = null },
-        )
-
-        ZoneSheet.TIME -> OptionsSheet(
-            title = stringResource(R.string.zone_start_time),
-            options = availableStartOptions(dateOption),
-            selected = startTime,
-            onSelect = { startTime = it; sheet = null },
-            onDismissRequest = { sheet = null },
-        )
-
-        ZoneSheet.DURATION -> OptionsSheet(
-            title = stringResource(R.string.zone_duration),
-            options = durationOptions,
-            selected = durationLabel,
-            onSelect = { label ->
-                durationHours = when (label) {
-                    durationOptions[0] -> 1
-                    durationOptions[2] -> 3
-                    durationOptions[3] -> 4
-                    else -> 2
+                if (dateOption != label) {
+                    dateOption = label
+                    timeline = null
+                    loadingHours = selectedSpot != null
+                    rangeStart = null
+                    rangeEnd = null
                 }
                 sheet = null
             },
-            onDismissRequest = { sheet = null },
-        )
-
-        ZoneSheet.SPOTS -> SpotSelectorSheet(
-            zoneName = zone.name,
-            spots = if (backendMode) remoteSpots else ParkingRepository.available_spots(zone.zone_id),
-            selected = selectedSpot,
-            onSelect = { selectedSpot = it },
-            onContinue = { sheet = ZoneSheet.REVIEW },
             onDismissRequest = { sheet = null },
         )
 
@@ -399,7 +399,7 @@ fun ZoneDetailsScreen(
             vehicleLabel = vehicleLabel,
             dateLabel = dateOption,
             startLabel = formatClock(startMinutes),
-            endLabel = formatClock(startMinutes + durationHours * 60),
+            endLabel = formatClock((startMinutes + durationMinutes) % 1440),
             zoneName = zone.name,
             amountLabel = totalLabel,
             paymentMethodLabel = if (backendMode)
@@ -414,7 +414,7 @@ fun ZoneDetailsScreen(
                         if (backendMode) {
                             val start = ParkingRepository.resolve_start(dateOption, startTime)
                                 .atZone(ZoneId.of("America/Lima")).toInstant()
-                            val end = start.plusSeconds(durationHours * 3600L)
+                            val end = start.plusSeconds(durationMinutes * 60L)
                             val created = withContext(Dispatchers.IO) {
                                 RemoteReservationRepository.createReservation(
                                     spot.spot_id, vehicle?.vehicle_id.orEmpty(), start.toString(), end.toString(),
@@ -422,7 +422,7 @@ fun ZoneDetailsScreen(
                             }
                             when (created) {
                                 is RemoteReservationResult.Success -> {
-                                    val result = withContext(Dispatchers.IO) {
+                                    withContext(Dispatchers.IO) {
                                         RemoteBillingRepository.payReservation(created.reservation.reservation_id, selectedTokenId)
                                     }
                                     paying = false
@@ -437,7 +437,7 @@ fun ZoneDetailsScreen(
                             }
                         } else when (val result = ParkingRepository.create_reservation(
                             zone = zone, spot = spot, vehicle = vehicle,
-                            date_label = dateOption, start_label = startTime, duration_hours = durationHours,
+                            date_label = dateOption, start_label = startTime, duration_hours = durationMinutes / 60,
                         )) {
                             is ReservationResult.Failure -> {
                                 paying = false
@@ -622,6 +622,7 @@ private fun ZoneMap(zone: ParkingZone, onUnavailableAction: () -> Unit, backendM
                         MapLibreMapView(
                             points = listOf(point),
                             selectedPointId = point.id,
+                            useDeviceLocation = false,
                             onSelectPoint = {},
                             modifier = Modifier.fillMaxSize(),
                         )

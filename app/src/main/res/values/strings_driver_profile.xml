@@ -37,14 +37,14 @@
     <string name="profile_vehicles">My vehicles</string>
     <string name="profile_vehicles_summary">%1$d registered vehicles</string>
     <string name="profile_vehicles_backend_loading">Loading registered vehicles…</string>
-    <string name="profile_language">Language &amp; accessibility</string>
+    <string name="profile_language">Language</string>
     <string name="profile_language_english_us">English (United States)</string>
     <string name="profile_language_spanish_latam">Español (Latinoamérica)</string>
     <string name="profile_subscription">Plans &amp; subscription</string>
     <string name="profile_subscription_none">No active paid subscription</string>
     <string name="profile_permitted_zones">Permitted zones</string>
     <string name="profile_zones_summary">Access is managed by SpotGo</string>
-    <string name="profile_terms_conditions">Terms and conditions</string>
+    <string name="profile_terms_conditions">Terms and Privacy Policy</string>
     <string name="profile_terms_conditions_summary">Review SpotGo’s terms and privacy policy</string>
     <string name="profile_sign_out">Sign out</string>
 </resources>

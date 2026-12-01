@@ -77,7 +77,9 @@ fun ExploreParkingScreen(
     onOpenZone: (String) -> Unit,
     onUnavailableAction: () -> Unit,
 ) {
-    var facilities by remember { mutableStateOf<List<ParkingFacilityListing>>(emptyList()) }
+    val timeFormat = remember { DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()) }
+    val initialCatalog = remember { RemoteParkingRepository.cachedCatalog() }
+    var facilities by remember { mutableStateOf(initialCatalog?.facilities.orEmpty()) }
     var selectedTenantId by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -92,24 +94,30 @@ fun ExploreParkingScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var favoriteRequest by remember { mutableStateOf(false) }
-    var lastUpdated by remember { mutableStateOf("—") }
+    var lastUpdated by remember {
+        mutableStateOf(initialCatalog?.loadedAt?.atZone(java.time.ZoneId.systemDefault())?.format(timeFormat) ?: "—")
+    }
+    var wasOffline by remember { mutableStateOf(false) }
     val favoriteUpdateError = stringResource(R.string.explore_favorite_update_error)
     val backendLoadError = stringResource(R.string.explore_backend_error)
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(refreshKey, online) {
         if (online == false) {
+            wasOffline = true
             loading = false
             return@LaunchedEffect
         }
         if (online == null && networkStatus != null) return@LaunchedEffect
         loading = true
         error = null
-        when (val result = withContext(Dispatchers.IO) { RemoteParkingRepository.loadFacilities() }) {
+        val forceRefresh = refreshKey > 0 || wasOffline
+        wasOffline = false
+        when (val result = withContext(Dispatchers.IO) { RemoteParkingRepository.loadFacilities(forceRefresh) }) {
             is ParkingCatalogResult.Success -> {
                 facilities = result.facilities
-                lastUpdated = java.time.LocalTime.now()
-                    .format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+                lastUpdated = RemoteParkingRepository.cachedCatalog()?.loadedAt
+                    ?.atZone(java.time.ZoneId.systemDefault())?.format(timeFormat) ?: "—"
                 if (facilities.none { it.tenantId == selectedTenantId }) {
                     selectedTenantId = ""
                 }
@@ -294,7 +302,7 @@ private fun ExploreMap(
             },
             selectedPointId = selected?.tenantId,
             onSelectPoint = onSelectTenant,
-            followLocation = true,
+            fitParkingPoints = true,
             modifier = Modifier.fillMaxWidth().height(236.dp).clip(RoundedCornerShape(24.dp)),
             showCameraControls = true,
             onUserPosition = onUserPosition,

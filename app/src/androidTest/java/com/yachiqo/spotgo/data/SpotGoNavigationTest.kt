@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isSelectable
@@ -45,6 +46,13 @@ class SpotGoNavigationTest {
         compose.onNodeWithContentDescription("Hide password").assertIsDisplayed()
         compose.onNodeWithContentDescription("Hide password").performClick()
         compose.onNodeWithContentDescription("Show password").assertIsDisplayed()
+    }
+
+    @Test
+    fun loginExplainsMissingCredentials() {
+        compose.onNode(hasText("Sign in") and hasClickAction()).performScrollTo().performClick()
+        compose.onNodeWithText("Enter your email and password to sign in.").assertIsDisplayed()
+        compose.onNodeWithText("Review form").performClick()
     }
 
     @Test
@@ -113,12 +121,14 @@ class SpotGoNavigationTest {
     }
 
     @Test
-    fun simulatedPaymentMethodDialogCanBeOpenedAndDismissed() {
+    fun simulatedPaymentMethodFormIsASubscreenAndSystemBackReturnsToPayments() {
         compose.signIn()
         compose.onNode(hasText("Payments") and isSelectable()).performClick()
         compose.onNodeWithText("Add payment method").performScrollTo().performClick()
         compose.onNode(hasText("Add a test card reference", substring = true)).assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back to payment methods").assertIsDisplayed()
+        compose.onNode(hasText("Payments") and isSelectable()).assertDoesNotExist()
+        pressBack()
         compose.onNode(hasText("Payments") and isSelectable()).assertIsSelected()
     }
 

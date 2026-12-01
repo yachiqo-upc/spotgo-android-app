@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="booking_spot_preview_hint">Los colores corresponden a la hora seleccionada. Elige una plaza para ver sus horarios disponibles.</string>
+    <string name="booking_spot_occupied">Ocupada o reservada</string>
+    <string name="booking_spot_unavailable">No disponible</string>
+    <string name="booking_confirm_spot">Confirmar plaza</string>
+    <string name="booking_pick_spot">Elegir plaza</string>
+    <string name="booking_times_for_spot">Horarios para la plaza %1$s</string>
+    <string name="booking_no_times">No hay horarios para mostrar en este momento del día.</string>
+    <string name="booking_time_unknown">No se pudo consultar la disponibilidad</string>
+    <string name="booking_night">Madrugada</string>
+    <string name="booking_morning">Mañana</string>
+    <string name="booking_afternoon">Tarde</string>
+    <string name="booking_evening">Noche</string>
+    <string name="booking_choose_start">Elige una hora de inicio</string>
+    <string name="booking_choose_end">Elige una hora de fin · máximo 4 horas</string>
+    <string name="booking_selected_spot">Plaza %1$s</string>
+</resources>

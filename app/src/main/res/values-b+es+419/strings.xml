@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SpotGo</string>
+    <string name="app_name">SpotGo Driver</string>
     <string name="session_restoring">Restaurando tu sesión…</string>
     <string name="backend_required_title">Se requiere el backend de SpotGo</string>
     <string name="backend_required_message">Configura SPOTGO_API_BASE_URL en local.properties e inicia el backend de SpotGo para continuar.</string>
@@ -130,4 +130,5 @@
     <string name="service_report_send">Enviar reporte</string>
     <string name="service_report_sent">Reporte enviado al administrador del estacionamiento.</string>
     <string name="service_report_failed">No se pudo enviar el reporte. Inténtalo de nuevo.</string>
+    <string name="login_required_credentials">Ingresa tu correo electrónico y contraseña para iniciar sesión.</string>
 </resources>

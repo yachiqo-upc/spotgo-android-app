@@ -9,10 +9,10 @@
     <string name="register_phone">Teléfono</string>
     <string name="register_phone_placeholder">Ingresa tu número de teléfono</string>
     <string name="register_password_placeholder">8 caracteres o más, con mayúscula, minúscula, número y símbolo</string>
-    <string name="register_terms">Acepto los Términos y la Política de privacidad</string>
-    <string name="register_terms_link">Términos y condiciones</string>
-    <string name="register_terms_back">Volver al registro</string>
-    <string name="register_terms_error">No se pudieron cargar los Términos y condiciones. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="register_terms">Acepto los %1$s</string>
+    <string name="register_terms_link">Términos y política de privacidad</string>
+    <string name="register_terms_back">Cerrar</string>
+    <string name="register_terms_error">No se pudo cargar esta página. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="register_terms_locale">es_419</string>
     <string name="register_existing_account">¿Ya tienes una cuenta?</string>
     <string name="register_verify_title">Verifica tu correo electrónico</string>
@@ -24,4 +24,6 @@
     <string name="register_api_error_title">No se pudo conectar con SpotGo</string>
     <string name="register_api_error_message">El servicio de verificación no está disponible. Revisa SPOTGO_API_BASE_URL en local.properties e inténtalo de nuevo.</string>
     <string name="register_api_error_tag">Backend no disponible</string>
+    <string name="legal_terms_tab">Términos</string>
+    <string name="legal_privacy_tab">Privacidad</string>
 </resources>

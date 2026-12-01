@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +36,7 @@ import com.yachiqo.spotgo.ui.theme.SpotGoAccent
 import com.yachiqo.spotgo.ui.theme.SpotGoSuccess
 import com.yachiqo.spotgo.ui.theme.SpotGoTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -63,16 +63,12 @@ fun PlansScreen(
 
     LaunchedEffect(Unit) {
         loading = true
-        val (loadedPlans, loadedSubscriptions, tokenResult) = withContext(Dispatchers.IO) {
-            Triple(
-                RemoteBillingRepository.loadPlans(),
-                RemoteBillingRepository.loadSubscriptions(),
-                RemoteBillingRepository.loadPaymentMethods(),
-            )
-        }
-        plans = loadedPlans
-        subscriptions = loadedSubscriptions
-        methods = (tokenResult as? RemotePaymentMethodsResult.Success)?.methods
+        val planRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadPlans() }
+        val subscriptionRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadSubscriptions() }
+        val methodRequest = async(Dispatchers.IO) { RemoteBillingRepository.loadPaymentMethods() }
+        plans = planRequest.await()
+        subscriptions = subscriptionRequest.await()
+        methods = (methodRequest.await() as? RemotePaymentMethodsResult.Success)?.methods
         loading = false
     }
 
@@ -212,7 +208,7 @@ fun PlansScreen(
                     Text(
                         stringResource(
                             R.string.plans_confirm_subscription_summary,
-                            plan.code,
+                            stringResource(planDisplayNameResource(plan.code)),
                             plan.price.toDoubleOrNull()?.let(::money)
                                 ?: stringResource(R.string.plans_price_unavailable),
                             stringResource(R.string.plans_billing_period, plan.billingPeriodMonths),

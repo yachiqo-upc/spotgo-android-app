@@ -117,4 +117,6 @@
     <string name="reserve_balance_blocked_title">Saldo pendiente</string>
     <string name="reserve_balance_blocked_message">Tienes un cargo adicional sin pagar, por lo que no puedes hacer nuevas reservas. Paga el saldo para volver a reservar.</string>
     <string name="reserve_balance_blocked_action">Revisar saldo</string>
+    <string name="payments_back_to_methods">Volver a métodos de pago</string>
+    <string name="payments_method_saving">Guardando método…</string>
 </resources>

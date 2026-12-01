@@ -108,83 +108,6 @@ internal fun OptionsSheet(
     }
 }
 
-/** US18 — available spot selector of the chosen zone. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun SpotSelectorSheet(
-    zoneName: String,
-    spots: List<ParkingSpot>,
-    selected: ParkingSpot?,
-    onSelect: (ParkingSpot) -> Unit,
-    onContinue: () -> Unit,
-    onDismissRequest: () -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        containerColor = SpotGoSurface,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(top = 8.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(stringResource(R.string.reserve_spot_selector_title), style = MaterialTheme.typography.titleLarge, color = SpotGoText)
-            Text(zoneName, style = MaterialTheme.typography.bodyMedium, color = SpotGoSecondaryText)
-            Text(stringResource(R.string.reserve_spot_selector_hint), style = MaterialTheme.typography.bodySmall, color = SpotGoSecondaryText)
-            if (spots.isEmpty()) {
-                Text(
-                    stringResource(R.string.reserve_spot_none),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SpotGoSecondaryText,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-            spots.forEach { spot ->
-                val isSelected = spot.spot_id == selected?.spot_id
-                Surface(
-                    onClick = { onSelect(spot) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else SpotGoSurface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (isSelected) SpotGoAccent else MaterialTheme.colorScheme.outline,
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(spot.code, style = MaterialTheme.typography.titleMedium, color = SpotGoText, modifier = Modifier.weight(1f))
-                        Text(spotSubtitle(spot), style = MaterialTheme.typography.bodySmall, color = SpotGoSecondaryText)
-                        if (isSelected) {
-                            Icon(
-                                painterResource(R.drawable.ic_check),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = SpotGoAccent,
-                            )
-                        }
-                    }
-                }
-            }
-            Button(
-                onClick = onContinue,
-                enabled = selected != null && spots.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SpotGoAccent, contentColor = SpotGoOnAccent),
-            ) {
-                Text(stringResource(R.string.zone_continue), style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-    }
-}
-
 /** Vehicle selector sheet of the reserve flow (mockup 04a). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -520,7 +443,7 @@ internal fun RetryPaymentMethodSheet(
 
 /** "Standard · Covered · EV" subtitle of a spot row. */
 @Composable
-private fun spotSubtitle(spot: ParkingSpot): String {
+internal fun spotSubtitle(spot: ParkingSpot): String {
     val type = when (spot.spot_type) {
         "ACCESSIBLE" -> stringResource(R.string.spot_type_accessible)
         else -> stringResource(R.string.spot_type_standard)
